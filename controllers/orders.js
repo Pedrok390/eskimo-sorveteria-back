@@ -1150,3 +1150,18 @@ function roundMoney(value) {
       .toFixed(2)
   );
 }
+
+module.exports.getMyOrders = async (req, res, next) => {
+  try {
+    const orders = await Order.find({
+      client: req.client._id,
+      channel: "online"
+    })
+      .select("_id items status total createdAt")
+      .sort({ createdAt: -1 })
+
+    return res.send(orders)
+  } catch (error) {
+    next(error)
+  }
+}

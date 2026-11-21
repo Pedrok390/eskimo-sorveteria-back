@@ -191,6 +191,54 @@ function createCustomerToken(customer) {
   );
 }
 
+module.exports.getCurrentClient = (req, res) => {
+  const client = req.client;
+
+  return res.send({
+    _id: client._id,
+    name: client.name,
+    email: client.email,
+    phone: client.phone,
+    addresses: client.addresses,
+    createdAt: client.createdAt
+  });
+};
+module.exports.loginClientWithPassword = async (req, res, next) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).send({
+      message: "E-mail e senha são obrigatórios"
+    });
+  }
+
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const customer = await Client.findUserByCredentials(
+      normalizedEmail,
+      password
+    );
+
+    if (!customer.active) {
+      return res.status(403).send({
+        message: "Conta desativada"
+      });
+    }
+
+    const token = createCustomerToken(customer);
+
+    return res.send({ token });
+  } catch (error) {
+    if (error.message === "Senha ou e-mail incorreto") {
+      return res.status(401).send({
+        message: "Credenciais inválidas"
+      });
+    }
+
+    return next(error);
+  }
+};
 module.exports.sendEmailCode = async (
   req,
   res,
