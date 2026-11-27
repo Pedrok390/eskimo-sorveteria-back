@@ -7,8 +7,16 @@ const {
   updateOnlineOrderSettings
 } = require("../controllers/stores");
 
+const {
+    getStoreCatalog
+} = require("../controllers/catalog");
 const auth = require("../middlewares/auth");
 const owner = require("../middlewares/owner");
+
+router.get(
+  "/:storeId/catalog",
+  getStoreCatalog
+);
 
 router.get("/", auth, getStores);
 

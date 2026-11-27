@@ -1,30 +1,28 @@
-const router =
-  require("express").Router();
+
+const router = require("express").Router();
 
 const {
-  calculateCart
+    calculateCart,
+    calculateOnlineCartPreview
 } = require("../controllers/cart");
 
 const auth = require("../middlewares/auth");
-const customerAuth = require("../middlewares/customerAuth");
 
+// Cálculo do PDV: exige login de funcionário
 router.post(
-  "/store/calculate",
-  auth,
-  (req, res, next) => {
-    req.body.channel = "store";
-    next();
-  },
-  calculateCart
+    "/store/calculate",
+    auth,
+    (req, res, next) => {
+        req.body.channel = "store";
+        next();
+    },
+    calculateCart
 );
 
+// Simulação pública do carrinho online
 router.post(
-  "/online/calculate",
-  customerAuth,
-  (req, res, next) => {
-    req.body.channel = "online";
-    next();
-  },
-  calculateCart
+    "/online/calculate",
+    calculateOnlineCartPreview
 );
+
 module.exports = router;
