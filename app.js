@@ -14,6 +14,7 @@ const cartRouter = require("./routes/cart");
 const stockMovementRouter = require("./routes/stockMovements");
 const cashSessionsRouter = require("./routes/cash/cashSessions");
 const cashRegistersRouter = require("./routes/cash/cashRegisters");
+const deliveryRouter = require("./routes/delivery");
 const app = express();
 
 app.use(
@@ -55,6 +56,7 @@ app.use("/cart", cartRouter);
 app.use("/stock-movements", stockMovementRouter);
 app.use("/cash", cashSessionsRouter);
 app.use("/cash/registers", cashRegistersRouter);
+app.use("/delivery", deliveryRouter);
 
 app.use((req, res) => {
   res.status(404).send({
