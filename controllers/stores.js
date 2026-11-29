@@ -1,4 +1,5 @@
 const Store = require("../models/stores");
+const mongoose = require("mongoose");
 
 module.exports.getStores = (req, res, next) => {
   Store.find({})
@@ -115,4 +116,57 @@ module.exports.updateOnlineOrderSettings = async (
   } catch (error) {
     return next(error);
   }
+};
+
+
+module.exports.getPublicPaymentMethods = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const { storeId } = req.params;
+
+        if (!mongoose.isValidObjectId(storeId)) {
+            return res.status(400).send({
+                message: "ID da loja inválido"
+            });
+        }
+
+        const store = await Store.findById(storeId)
+            .select("active onlineOrderSettings.paymentMethods");
+
+        if (!store || !store.active) {
+            return res.status(404).send({
+                message: "Loja não encontrada ou inativa"
+            });
+        }
+
+        const config =
+            store.onlineOrderSettings?.paymentMethods;
+
+        const methods = [];
+
+        // O Pix começa habilitado inclusive para
+        // lojas antigas sem configuração registrada.
+        if (config?.pix?.enabled !== false) {
+            methods.push("pix");
+        }
+
+        if (config?.credit?.enabled === true) {
+            methods.push("credit");
+        }
+
+        if (config?.debit?.enabled === true) {
+            methods.push("debit");
+        }
+
+        return res.send({
+            storeId: String(store._id),
+            methods
+        });
+
+    } catch (error) {
+        next(error);
+    }
 };

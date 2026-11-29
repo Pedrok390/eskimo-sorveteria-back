@@ -4,7 +4,8 @@ const {
   getStores,
   getStoreById,
   createStore,
-  updateOnlineOrderSettings
+  updateOnlineOrderSettings,
+  getPublicPaymentMethods
 } = require("../controllers/stores");
 
 const {
@@ -20,9 +21,10 @@ router.get(
 
 router.get("/", auth, getStores);
 
-router.get("/:storeId", auth, getStoreById);
-
-router.post("/", auth, owner, createStore);
+router.get(
+    "/:storeId/payment-methods",
+    getPublicPaymentMethods
+);
 
 router.patch(
   "/:storeId/online-settings",
@@ -30,5 +32,11 @@ router.patch(
   owner,
   updateOnlineOrderSettings
 );
+
+router.get("/:storeId", auth, getStoreById);
+
+router.post("/", auth, owner, createStore);
+
+
 
 module.exports = router;

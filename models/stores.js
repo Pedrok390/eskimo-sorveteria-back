@@ -67,27 +67,48 @@ const storeSchema = new mongoose.Schema(
     },
     onlineOrderSettings: {
       serviceFee: {
-        enabled: {
-          type: Boolean,
-          default: false
-        },
+          enabled: {
+              type: Boolean,
+              default: false
+          },
 
-        type: {
-          type: String,
-          enum: [
-            "percentage",
-            "fixed"
-          ],
-          default: "percentage"
-        },
+          type: {
+              type: String,
+              enum: ["percentage", "fixed"],
+              default: "percentage"
+          },
 
-        value: {
-          type: Number,
-          default: 0,
-          min: 0
-        }
+          value: {
+              type: Number,
+              default: 0,
+              min: 0
+          }
+      },
+
+      // Métodos de pagamento configuráveis por loja
+      paymentMethods: {
+          pix: {
+              enabled: {
+                  type: Boolean,
+                  default: true
+              }
+          },
+
+          credit: {
+              enabled: {
+                  type: Boolean,
+                  default: false
+              }
+          },
+
+          debit: {
+              enabled: {
+                  type: Boolean,
+                  default: false
+              }
+          }
       }
-    }
+  }
   },
   {
     timestamps: true

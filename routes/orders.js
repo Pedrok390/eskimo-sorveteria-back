@@ -16,13 +16,16 @@ const {
 // PEDIDOS DO SITE
 
 router.post(
-  "/online",
-  customerAuth,
-  (req, res, next) => {
-    req.body.channel = "online";
-    next();
-  },
-  createOrder
+    "/online",
+    customerAuth,
+    (req, res) => {
+        return res.status(503).send({
+            message:
+                "A finalização de pedidos online está " +
+                "temporariamente indisponível durante " +
+                "a integração do pagamento Pix."
+        });
+    }
 );
 
 // PEDIDOS DO CLIENTE LOGADO
