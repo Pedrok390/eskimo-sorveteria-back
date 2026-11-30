@@ -73,6 +73,9 @@ const pixCheckoutSchema = new mongoose.Schema({
         enum: [
             "creating",
             "awaiting_payment",
+            "payment_approved",
+            "payment_rejected",
+            "payment_cancelled",
             "needs_review"
         ],
         default: "creating"
@@ -110,7 +113,26 @@ const pixCheckoutSchema = new mongoose.Schema({
         expiresAt: {
             type: Date,
             default: null
-        }
+        },
+        statusDetail: {
+            type: String,
+            default: null
+        },
+
+        approvedAt: {
+            type: Date,
+            default: null
+        },
+
+        providerUpdatedAt: {
+            type: Date,
+            default: null
+        },
+
+        lastSyncedAt: {
+            type: Date,
+            default: null
+        },
     }
 }, {
     timestamps: true

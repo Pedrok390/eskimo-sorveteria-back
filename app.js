@@ -16,6 +16,7 @@ const cashSessionsRouter = require("./routes/cash/cashSessions");
 const cashRegistersRouter = require("./routes/cash/cashRegisters");
 const deliveryRouter = require("./routes/delivery");
 const pixCheckoutRouter = require("./routes/pixCheckout");
+const mercadoPagoWebhookRouter = require("./routes/mercadoPagoWebhook");
 
 const app = express();
 
@@ -60,6 +61,7 @@ app.use("/cash", cashSessionsRouter);
 app.use("/cash/registers", cashRegistersRouter);
 app.use("/delivery", deliveryRouter);
 app.use("/checkout/pix", pixCheckoutRouter);
+app.use("/webhooks/mercadopago",mercadoPagoWebhookRouter);
 
 app.use((req, res) => {
   res.status(404).send({

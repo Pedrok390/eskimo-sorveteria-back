@@ -1,10 +1,18 @@
 
 const mongoose = require("mongoose");
-const { createHash } = require("node:crypto");
+const { createHmac } = require("node:crypto");
 
 const Store = require("../models/stores");
 const PixCheckout = require("../models/pixCheckouts");
 const calculateCart = require("../utils/calculateCart");
+const {
+    syncPixPayment
+} = require("../services/payments/syncPixPayment");
+
+const {
+    normalizeCpf,
+    isValidCpf
+} = require("../utils/cpf");
 
 const {
     createUberQuote
@@ -15,6 +23,31 @@ const {
 } = require("../services/payments/mercadoPagoPix");
 
 // =====================================
+// GERAR ASSINATURA SEGURA DA TENTATIVA
+// =====================================
+
+function generateRequestHash(data) {
+    const secret = process.env.PIX_REQUEST_HASH_SECRET;
+
+    if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) {
+        const error = new Error(
+            "Configuração de segurança do Pix indisponível"
+        );
+
+        error.statusCode = 500;
+
+        throw error;
+    }
+
+    return createHmac(
+        "sha256",
+        Buffer.from(secret, "hex")
+    )
+        .update(JSON.stringify(data))
+        .digest("hex");
+}
+
+// =====================================
 // RETORNO PÚBLICO DA TENTATIVA
 // =====================================
 
@@ -23,6 +56,7 @@ function serializeCheckout(checkout) {
         checkoutId: String(checkout._id),
         status: checkout.status,
         amount: checkout.amountInCents / 100,
+
         deliveryFee:
             checkout.delivery.feeInCents / 100,
 
@@ -34,11 +68,15 @@ function serializeCheckout(checkout) {
             method: checkout.payment.method,
             status: checkout.payment.status,
             qrCode: checkout.payment.qrCode,
+
             qrCodeBase64:
                 checkout.payment.qrCodeBase64,
+
             ticketUrl: checkout.payment.ticketUrl,
             expiresAt: checkout.payment.expiresAt
-        }
+        },
+        statusDetail: checkout.payment.statusDetail,
+        approvedAt: checkout.payment.approvedAt,
     };
 }
 
@@ -57,10 +95,14 @@ module.exports.createPixCheckout = async (
             addressId,
             items,
             cpf,
-            requestId
+            requestId,
+            expectedAmountInCents
         } = req.body || {};
 
-        // Validar identificadores
+        // =================================
+        // VALIDAR IDENTIFICADORES
+        // =================================
+
         if (
             !mongoose.isValidObjectId(storeId) ||
             !mongoose.isValidObjectId(addressId) ||
@@ -71,21 +113,39 @@ module.exports.createPixCheckout = async (
                 message: "Dados do checkout inválidos"
             });
         }
+        
+        if (
+            !Number.isSafeInteger(expectedAmountInCents) ||
+            expectedAmountInCents <= 0
+        ) {
+            return res.status(400).send({
+                code: "INVALID_EXPECTED_AMOUNT",
+                message: "Valor do checkout inválido"
+            });
+        }
 
-        const normalizedCpf =
-            String(cpf || "").replace(/\D/g, "");
+        // =================================
+        // VALIDAR CPF
+        // =================================
 
-        if (normalizedCpf.length !== 11) {
+        const normalizedCpf = normalizeCpf(cpf);
+
+        if (!isValidCpf(normalizedCpf)) {
             return res.status(400).send({
                 message: "Informe um CPF válido"
             });
         }
+
+        // =================================
+        // VALIDAR ITENS
+        // =================================
 
         if (
             !Array.isArray(items) ||
             items.length === 0 ||
             items.length > 50 ||
             !items.every((item) =>
+                item &&
                 mongoose.isValidObjectId(item.productId) &&
                 Number.isInteger(item.quantity) &&
                 item.quantity >= 1 &&
@@ -97,23 +157,31 @@ module.exports.createPixCheckout = async (
             });
         }
 
-        // Normalizar para criar uma assinatura
+        // =================================
+        // NORMALIZAR ITENS
+        // =================================
+
         const normalizedItems = items.map((item) => ({
             productId:
                 String(item.productId).toLowerCase(),
+
             quantity: item.quantity
+
         })).sort((a, b) =>
             a.productId.localeCompare(b.productId)
         );
 
-        const requestHash = createHash("sha256")
-            .update(JSON.stringify({
-                storeId: String(storeId).toLowerCase(),
-                addressId: String(addressId).toLowerCase(),
-                items: normalizedItems,
-                cpf: normalizedCpf
-            }))
-            .digest("hex");
+        // =================================
+        // GERAR ASSINATURA HMAC-SHA256
+        // =================================
+
+        const requestHash = generateRequestHash({
+            storeId: String(storeId).toLowerCase(),
+            addressId: String(addressId).toLowerCase(),
+            items: normalizedItems,
+            cpf: normalizedCpf,
+            expectedAmountInCents
+        });
 
         // =================================
         // EVITAR DUPLICAÇÃO
@@ -128,7 +196,7 @@ module.exports.createPixCheckout = async (
             if (existing.requestHash !== requestHash) {
                 return res.status(409).send({
                     message:
-                        "Esta tentativa já pertence a outro carrinho"
+                        "Esta tentativa já está vinculada a outros dados ou utiliza uma assinatura anterior"
                 });
             }
 
@@ -184,6 +252,7 @@ module.exports.createPixCheckout = async (
                 channel: "online",
                 deliveryFee: 0
             });
+
         } catch (error) {
             return res.status(400).send({
                 message: error.message
@@ -201,6 +270,7 @@ module.exports.createPixCheckout = async (
                 storeId,
                 dropoffAddress: address.toObject()
             });
+
         } catch {
             return res.status(502).send({
                 message:
@@ -228,6 +298,7 @@ module.exports.createPixCheckout = async (
         // CALCULAR TOTAL COM FRETE
         // =================================
 
+        
         const calculated = await calculateCart({
             storeId,
             items: normalizedItems,
@@ -248,6 +319,31 @@ module.exports.createPixCheckout = async (
         }
 
         // =================================
+        // VALIDAR VALOR ACEITO PELO CLIENTE
+        // =================================
+
+        if (amountInCents !== expectedAmountInCents) {
+            return res.status(409).send({
+                code: "CHECKOUT_AMOUNT_CHANGED",
+
+                message:
+                    "O valor do pedido foi atualizado. " +
+                    "Confira o novo total antes de continuar.",
+
+                expectedAmountInCents,
+                currentAmountInCents: amountInCents,
+
+                cartCalculation: calculated,
+
+                delivery: {
+                    feeInCents: quote.feeInCents,
+                    expiresAt: quote.expiresAt
+                }
+            });
+        }
+
+
+        // =================================
         // CRIAR REGISTRO PERSISTENTE
         // =================================
 
@@ -260,19 +356,26 @@ module.exports.createPixCheckout = async (
                 addressId,
                 requestId,
                 requestHash,
+
                 cartCalculation: calculated,
+
                 deliveryAddress: address.toObject(),
+
                 amountInCents,
 
                 delivery: {
                     provider: "uber_direct",
                     quoteId: quote.quoteId,
-                    expiresAt: new Date(quoteExpiration),
+
+                    expiresAt:
+                        new Date(quoteExpiration),
+
                     feeInCents: quote.feeInCents
                 },
 
                 status: "creating"
             });
+
         } catch (error) {
             if (error.code === 11000) {
                 const duplicate =
@@ -282,13 +385,20 @@ module.exports.createPixCheckout = async (
                     });
 
                 if (duplicate) {
-                    if (duplicate.requestHash !== requestHash) {
+                    if (
+                        duplicate.requestHash !== requestHash
+                    ) {
                         return res.status(409).send({
-                            message: "Tentativa já utilizada"
+                            message:
+                                "Tentativa já utilizada com outros dados"
                         });
                     }
 
-                    return res.status(202).send(
+                    return res.status(
+                        duplicate.status === "creating"
+                            ? 202
+                            : 200
+                    ).send(
                         serializeCheckout(duplicate)
                     );
                 }
@@ -341,24 +451,35 @@ module.exports.createPixCheckout = async (
             );
 
         } catch (error) {
-            // Pode ter havido cobrança mesmo se a
-            // resposta do provedor falhou.
-            // Nunca criar outra cobrança com uma
-            // chave de idempotência diferente.
+
+            // A cobrança pode ter sido criada mesmo
+            // que a resposta do provedor tenha falhado.
+
             checkout.status = "needs_review";
 
             try {
                 await checkout.save();
+
             } catch (saveError) {
                 console.error(
                     "Falha ao salvar tentativa Pix:",
-                    saveError
+                    {
+                        checkoutId: String(checkout._id),
+                        errorName: saveError.name
+                    }
                 );
             }
 
+            // Não registrar CPF ou dados completos
+            // da requisição nos logs.
+
             console.error(
                 "Falha ao iniciar Pix:",
-                error.message
+                {
+                    checkoutId: String(checkout._id),
+                    providerStatus:
+                        error.providerStatus || null
+                }
             );
 
             return res.status(502).send({
@@ -377,12 +498,14 @@ module.exports.createPixCheckout = async (
 // CONSULTAR A PRÓPRIA TENTATIVA
 // =====================================
 
+
 module.exports.getPixCheckout = async (
     req,
     res,
     next
 ) => {
     try {
+
         if (
             !mongoose.isValidObjectId(
                 req.params.checkoutId
@@ -393,7 +516,7 @@ module.exports.getPixCheckout = async (
             });
         }
 
-        const checkout = await PixCheckout.findOne({
+        let checkout = await PixCheckout.findOne({
             _id: req.params.checkoutId,
             client: req.client._id
         });
@@ -404,6 +527,56 @@ module.exports.getPixCheckout = async (
             });
         }
 
+        // Consultar o Mercado Pago.
+
+        if (checkout.payment.paymentId) {
+            checkout = await syncPixPayment(
+                checkout
+            );
+        }
+
+        return res.send(
+            serializeCheckout(checkout)
+        );
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+
+
+module.exports.getPixCheckoutByRequestId = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const { requestId } = req.params;
+
+        const uuidRegex =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+        if (!uuidRegex.test(requestId)) {
+            return res.status(400).send({
+                message: "Identificador da tentativa inválido"
+            });
+        }
+
+        let checkout = await PixCheckout.findOne({
+            client: req.client._id,
+            requestId
+        });
+
+        if (!checkout) {
+            return res.status(404).send({
+                code: "CHECKOUT_NOT_FOUND",
+                message: "Tentativa de pagamento não encontrada"
+            });
+        }
+        if (checkout.payment.paymentId) {
+            checkout = await syncPixPayment(checkout);
+        }
         return res.send(
             serializeCheckout(checkout)
         );

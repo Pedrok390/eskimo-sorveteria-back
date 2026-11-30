@@ -1,6 +1,11 @@
 
 const API_BASE = "https://api.mercadopago.com";
 
+const {
+    normalizeCpf,
+    isValidCpf
+} = require("../../utils/cpf");
+
 // =====================================
 // CREDENCIAL PRIVADA
 // =====================================
@@ -97,12 +102,11 @@ async function createPixPayment({
         .trim()
         .toLowerCase();
 
-    const normalizedCpf = String(cpf || "")
-        .replace(/\D/g, "");
+    const normalizedCpf = normalizeCpf(cpf);
 
     if (
         !normalizedEmail.includes("@") ||
-        normalizedCpf.length !== 11
+        !isValidCpf(normalizedCpf)
     ) {
         throw new Error(
             "E-mail ou CPF do pagador inválido"
@@ -192,11 +196,14 @@ async function createPixPayment({
 // CONSULTAR STATUS DO PAGAMENTO
 // =====================================
 
+
 async function getPixPayment(paymentId) {
     const id = String(paymentId);
 
     if (!/^\d+$/.test(id)) {
-        throw new Error("ID de pagamento inválido");
+        throw new Error(
+            "ID de pagamento inválido"
+        );
     }
 
     const payment = await mercadoPagoRequest(
@@ -205,17 +212,30 @@ async function getPixPayment(paymentId) {
 
     return {
         provider: "mercado_pago",
+
         paymentId: String(payment.id),
+
         status: payment.status,
+
         statusDetail: payment.status_detail,
+
         amount: payment.transaction_amount,
+
+        refundedAmount:
+            payment.transaction_amount_refunded || 0,
+
         currency: payment.currency_id,
-        externalReference: payment.external_reference,
-        paymentMethod: payment.payment_method_id
+
+        externalReference:
+            payment.external_reference,
+
+        paymentMethod:
+            payment.payment_method_id,
+
+        approvedAt:
+            payment.date_approved || null,
+
+        updatedAt:
+            payment.date_last_updated || null
     };
 }
-
-module.exports = {
-    createPixPayment,
-    getPixPayment
-};

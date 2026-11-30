@@ -8,7 +8,8 @@ const customerAuth =
 
 const {
     createPixCheckout,
-    getPixCheckout
+    getPixCheckout,
+    getPixCheckoutByRequestId
 } = require("../controllers/pixCheckout");
 
 const pixLimiter = rateLimit({
@@ -26,6 +27,12 @@ router.post(
     customerAuth,
     pixLimiter,
     createPixCheckout
+);
+
+router.get(
+    "/request/:requestId",
+    customerAuth,
+    getPixCheckoutByRequestId
 );
 
 router.get(
