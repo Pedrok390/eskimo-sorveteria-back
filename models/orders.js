@@ -14,6 +14,34 @@ const orderSchema = new mongoose.Schema(
       enum: ["store", "online"],
       required: true
     },
+    checkout: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Checkout",
+      default: null
+  },
+
+  paymentSchemaVersion: {
+      type: Number,
+      enum: [1, 2],
+      default: 1
+  },
+
+  paymentStatus: {
+      type: String,
+      enum: [
+          "unpaid",
+          "partially_paid",
+          "paid",
+          "partially_refunded",
+          "refunded",
+          "needs_review"
+      ]
+  },
+
+  paidAt: {
+      type: Date,
+      default: null
+  },
 
     // =====================================
     // CLIENTE
@@ -498,7 +526,20 @@ orderSchema.index({
   status: 1,
   createdAt: -1
 });
+orderSchema.index(
+    {
+        checkout: 1
+    },
+    {
+        unique: true,
 
+        partialFilterExpression: {
+            checkout: {
+                $type: "objectId"
+            }
+        }
+    }
+);
 
 module.exports = mongoose.model(
   "Order",
