@@ -63,6 +63,21 @@ async function mercadoPagoRequest(
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+
+        console.error("========== ERRO MERCADO PAGO ==========");
+
+        console.error({
+            httpStatus: response.status,
+            error: data.error,
+            causes: Array.isArray(data.cause)
+                ? data.cause.map(cause => ({
+                    code: cause.code
+                }))
+                : []
+        });
+
+        console.error("=======================================");
+
         const error = new Error(
             "O Mercado Pago não conseguiu processar a solicitação"
         );
@@ -238,4 +253,9 @@ async function getPixPayment(paymentId) {
         updatedAt:
             payment.date_last_updated || null
     };
+}
+
+module.exports = {
+    getPixPayment,
+    createPixPayment
 }
