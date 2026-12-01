@@ -25,7 +25,18 @@ const orderSchema = new mongoose.Schema(
       enum: [1, 2],
       default: 1
   },
+  paymentRevision: {
+      type: Number,
+      default: 0,
+      min: 0,
+      validate: Number.isSafeInteger
+  },
 
+  paymentEnvironment: {
+      type: String,
+      enum: ["test", "production"],
+      default: null
+  },
   paymentStatus: {
       type: String,
       enum: [
