@@ -24,6 +24,24 @@ const paymentAttemptSchema = new mongoose.Schema(
             type: String,
             required: true
         },
+        terminal: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "PaymentTerminal",
+            default: null
+        },
+
+        terminalSnapshot: {
+
+            name: {
+                type: String,
+                default: null
+            },
+
+            operator: {
+                type: String,
+                default: null
+            }
+        },
 
         processingMode: {
             type: String,
@@ -164,6 +182,36 @@ const paymentAttemptSchema = new mongoose.Schema(
                     Number.isSafeInteger(value)
             }
         },
+        feeSnapshot: {
+            percentage: {
+                type: Number,
+                default: null,
+                min: 0,
+                max: 100
+            },
+
+            estimatedFeeInCents: {
+                type: Number,
+                default: null,
+                min: 0,
+                validate: {
+                    validator: (value) =>
+                        value === null ||
+                        Number.isSafeInteger(value)
+                }
+            },
+
+            estimatedNetAmountInCents: {
+                type: Number,
+                default: null,
+                min: 0,
+                validate: {
+                    validator: (value) =>
+                        value === null ||
+                        Number.isSafeInteger(value)
+                }
+            }
+        },
 
         refundedAmountInCents: {
             type: Number,
@@ -233,6 +281,11 @@ paymentAttemptSchema.index(
         }
     }
 );
+
+paymentAttemptSchema.index({
+    terminal: 1,
+    approvedAt: -1
+});
 
 // PERMITIR SOMENTE UMA TENTATIVA ATIVA
 // POR PAGAMENTO
