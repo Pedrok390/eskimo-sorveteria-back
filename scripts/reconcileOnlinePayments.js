@@ -30,10 +30,13 @@ const {
 );
 
 const POLLING_INTERVAL = 60000;
-
 const REQUEST_INTERVAL = 1000;
 
 let stopping = false;
+
+// =====================================
+// ENCERRAMENTO SEGURO
+// =====================================
 
 process.on("SIGINT", () => {
     stopping = true;
@@ -75,7 +78,7 @@ function validateConfiguration() {
 }
 
 // =====================================
-// FINALIZAR PEDIDO CONFIRMADO
+// FINALIZAR PEDIDO PAGO
 // =====================================
 
 async function finalizeRecoveredOrder(order) {
@@ -89,11 +92,8 @@ async function finalizeRecoveredOrder(order) {
         return "not_ready";
     }
 
-    if (
-        order.delivery?.status === "quote_review"
-    ) {
-        return "delivery_review";
-    }
+    // Renovar automaticamente o frete,
+    // mesmo quando o valor tiver mudado.
 
     const quote =
         await ensureValidDeliveryQuote({
@@ -150,6 +150,8 @@ async function reconcileOrder(order) {
 
     const attempt = attempts[0];
 
+    // VALIDAR OPERADORA E AMBIENTE.
+
     if (
         attempt.provider !== "mercado_pago" ||
 
@@ -163,13 +165,13 @@ async function reconcileOrder(order) {
         return "invalid_attempt";
     }
 
-    // Não criar cobranças que nunca foram enviadas.
+    // NÃO GERAR COBRANÇAS NOVAS.
 
     if (!attempt.dispatchStartedAt) {
         return "not_dispatched";
     }
 
-    // Não sobrescrever pendências financeiras.
+    // PRESERVAR PENDÊNCIAS FINANCEIRAS.
 
     if (
         attempt.status === "needs_review" ||
@@ -178,7 +180,7 @@ async function reconcileOrder(order) {
         return "financial_review";
     }
 
-    // Consultar somente cobranças existentes.
+    // CONSULTAR COBRANÇA EXISTENTE.
 
     const result =
         await recoverIntegratedPayment({
@@ -200,18 +202,22 @@ async function reconcileOrder(order) {
         return "financial_review";
     }
 
-    if (result.order.paymentStatus === "paid") {
-        return finalizeRecoveredOrder(result.order);
+    if (
+        result.order.paymentStatus === "paid"
+    ) {
+        return finalizeRecoveredOrder(
+            result.order
+        );
     }
 
-    // Não liberar estoque ou encerrar pedidos
-    // automaticamente nesta etapa.
+    // Não liberar reservas sem confirmar
+    // a situação financeira da cobrança.
 
     return "payment_synchronized";
 }
 
 // =====================================
-// PROCESSAR PEDIDOS PENDENTES
+// RECONCILIAR PEDIDOS PENDENTES
 // =====================================
 
 async function reconcilePendingOrders() {
@@ -237,12 +243,7 @@ async function reconcilePendingOrders() {
             ]
         },
 
-        "stockReservation.status": "reserved",
-
-        "delivery.status": {
-            $ne: "quote_review"
-        }
-
+        "stockReservation.status": "reserved"
     })
         .select(
             "_id store status paymentStatus " +
@@ -272,6 +273,88 @@ async function reconcilePendingOrders() {
                     "Falha ao reconciliar pedido",
                     {
                         orderId: String(order._id),
+
+                        errorName: error.name
+                    }
+                );
+            }
+
+            if (!stopping) {
+                await sleep(REQUEST_INTERVAL);
+            }
+        }
+
+    } finally {
+        await cursor.close();
+    }
+}
+
+// =====================================
+// RECUPERAR PEDIDOS BLOQUEADOS
+// PELA ANTIGA REGRA DE FRETE
+// =====================================
+
+async function reconcileLegacyFeeReviews() {
+    const storeId =
+        validateConfiguration();
+
+    const cursor = Order.find({
+        store: storeId,
+
+        channel: "online",
+
+        paymentSchemaVersion: 2,
+
+        paymentEnvironment: "test",
+
+        paymentStatus: "paid",
+
+        status: "preparing",
+
+        fulfillmentMethod: "delivery",
+
+        "stockReservation.status": "consumed",
+
+        "delivery.provider": "uber_direct",
+
+        "delivery.status": "quote_review",
+
+        "delivery.reviewReason": "delivery_fee_changed",
+
+        "delivery.deliveryId": null
+    })
+        .select("_id store")
+        .sort({ createdAt: 1 })
+        .lean()
+        .cursor();
+
+    try {
+        for await (const order of cursor) {
+            if (stopping) break;
+
+            try {
+                const result =
+                    await ensureValidDeliveryQuote({
+                        orderId: order._id,
+                        storeId: order.store
+                    });
+
+                if (
+                    result.status === "renewed" ||
+                    result.status === "valid"
+                ) {
+                    console.log(
+                        "Pendência antiga de frete resolvida",
+                        String(order._id)
+                    );
+                }
+
+            } catch (error) {
+                console.error(
+                    "Falha ao recuperar cotação",
+                    {
+                        orderId: String(order._id),
+
                         errorName: error.name
                     }
                 );
@@ -310,6 +393,10 @@ async function main() {
             try {
                 await reconcilePendingOrders();
 
+                if (!stopping) {
+                    await reconcileLegacyFeeReviews();
+                }
+
             } catch (error) {
                 console.error(
                     "Falha na rodada de reconciliação",
@@ -339,6 +426,10 @@ async function main() {
         );
     }
 }
+
+// =====================================
+// INICIAR
+// =====================================
 
 main().catch(error => {
     console.error(

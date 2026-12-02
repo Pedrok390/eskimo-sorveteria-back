@@ -1,5 +1,6 @@
 
 const Order = require("../../models/orders");
+const Delivery = require("../../models/deliveries");
 
 const {
     createUberQuote
@@ -10,33 +11,23 @@ const {
 } = require("../../utils/money");
 
 function quoteError(message) {
-
     return Object.assign(
-
         new Error(message),
-
         { statusCode: 409 }
-
     );
 }
 
 // =====================================
-// GARANTIR COTAÇÃO VÁLIDA
+// RENOVAR COTAÇÃO DE ENTREGA
 // =====================================
 
 async function ensureValidDeliveryQuote({
-
     orderId,
-
     storeId
-
 }) {
-
     if (
         process.env.PAYMENTS_V2_ENABLED !== "true" ||
-
-        String(storeId) !==
-            process.env.MP_TEST_STORE_ID
+        String(storeId) !== process.env.MP_TEST_STORE_ID
     ) {
         throw quoteError(
             "Renovação de cotação indisponível"
@@ -44,89 +35,103 @@ async function ensureValidDeliveryQuote({
     }
 
     const order = await Order.findOne({
-
         _id: orderId,
-
         store: storeId,
-
         channel: "online",
-
         paymentSchemaVersion: 2,
-
         paymentEnvironment: "test",
-
         paymentStatus: "paid",
 
-        status: "pending",
+        $or: [
+            {
+                status: "pending",
+                "stockReservation.status": "reserved"
+            },
 
-        "stockReservation.status": "reserved"
+            // Recuperar pedidos que ficaram bloqueados
+            // pela antiga regra de diferença de frete.
+
+            {
+                status: "preparing",
+                "stockReservation.status": "consumed",
+                "delivery.status": "quote_review",
+                "delivery.reviewReason": "delivery_fee_changed"
+            }
+        ]
     });
 
     if (!order) {
-
         throw quoteError(
             "Pedido indisponível para cotação"
         );
     }
 
-    if (
-        order.fulfillmentMethod !== "delivery"
-    ) {
-
+    if (order.fulfillmentMethod !== "delivery") {
         return {
-
             status: "not_required",
-
             order
-
         };
     }
 
+    const legacyFeeReview =
+        order.delivery.status === "quote_review" &&
+        order.delivery.reviewReason === "delivery_fee_changed";
+
+    // Não resolver automaticamente outras pendências.
+
     if (
-        order.delivery.status === "quote_review"
+        order.delivery.provider !== "uber_direct" ||
+
+        order.delivery.deliveryId ||
+
+        (
+            order.delivery.status !== "quoted" &&
+            !legacyFeeReview
+        )
     ) {
-
         return {
-
             status: "needs_review",
-
             order
-
         };
     }
 
-    // VERIFICAR COTAÇÃO EXISTENTE.
-    // MARGEM INTERNA DE 60 SEGUNDOS.
+    const existingDelivery = await Delivery.exists({
+        order: order._id
+    });
+
+    if (existingDelivery) {
+        return {
+            status: "needs_review",
+            order
+        };
+    }
+
+    // =====================================
+    // VERIFICAR VALIDADE DA COTAÇÃO ATUAL
+    // =====================================
 
     if (
-
+        order.delivery.status === "quoted" &&
         order.delivery.quoteId &&
-
         order.delivery.quoteExpiresAt &&
-
         order.delivery.quoteExpiresAt.getTime() >
             Date.now() + 60000
-
     ) {
-
         return {
-
             status: "valid",
-
             order
-
         };
     }
 
-    // SOLICITAR NOVA COTAÇÃO.
+    // =====================================
+    // SOLICITAR NOVA COTAÇÃO
+    // =====================================
 
     const quote = await createUberQuote({
-
         storeId,
 
         dropoffAddress:
             order.customer.address.toObject()
-
     });
 
     const expiresAt =
@@ -134,78 +139,38 @@ async function ensureValidDeliveryQuote({
 
     if (
         !quote.quoteId ||
-
         quote.currency !== "BRL" ||
-
         !Number.isSafeInteger(quote.feeInCents) ||
-
         quote.feeInCents < 0 ||
-
         !Number.isFinite(expiresAt.getTime()) ||
-
         expiresAt.getTime() <= Date.now() + 60000
     ) {
-
         throw quoteError(
             "Nova cotação inválida"
         );
     }
 
+    // =====================================
+    // DIFERENÇA DE FRETE
+    // =====================================
+
     const originalFeeInCents =
         toCents(order.deliveryFee);
 
-    const samePrice =
+    const differenceInCents =
+        quote.feeInCents - originalFeeInCents;
 
-        quote.feeInCents ===
-        originalFeeInCents;
-
-    // PRESERVAR O VALOR PAGO PELO CLIENTE.
-
-    const updates = {
-
-        "delivery.latestQuote": {
-
-            quoteId: quote.quoteId,
-
-            feeInCents: quote.feeInCents,
-
-            expiresAt,
-
-            quotedAt: new Date()
-
-        },
-
-        "delivery.status":
-            samePrice
-                ? "quoted"
-                : "quote_review",
-
-        "delivery.reviewReason":
-            samePrice
-                ? null
-                : "delivery_fee_changed"
-
-    };
-
-    if (samePrice) {
-
-        updates["delivery.quoteId"] =
-            quote.quoteId;
-
-        updates["delivery.quoteExpiresAt"] =
-            expiresAt;
-    }
-
-    // IMPEDIR ALTERAÇÃO CONCORRENTE.
-    // A CONSULTA UBER OCORRE FORA DA TRANSAÇÃO.
+    // =====================================
+    // ATUALIZAR COTAÇÃO
+    // =====================================
 
     const updatedOrder =
         await Order.findOneAndUpdate(
-
             {
                 _id: order._id,
-
                 store: order.store,
+
+                channel: "online",
 
                 paymentSchemaVersion: 2,
 
@@ -216,48 +181,75 @@ async function ensureValidDeliveryQuote({
 
                 paymentStatus: "paid",
 
-                status: "pending",
+                status: order.status,
 
                 "stockReservation.status":
-                    "reserved"
-            },
+                    order.stockReservation.status,
 
+                "delivery.provider": "uber_direct",
+
+                "delivery.deliveryId": null,
+
+                "delivery.status":
+                    order.delivery.status,
+
+                "delivery.reviewReason":
+                    order.delivery.reviewReason || null
+            },
             {
-                $set: updates,
+                $set: {
+                    "delivery.quoteId":
+                        quote.quoteId,
+
+                    "delivery.quoteExpiresAt":
+                        expiresAt,
+
+                    "delivery.latestQuote": {
+                        quoteId: quote.quoteId,
+                        feeInCents: quote.feeInCents,
+                        expiresAt,
+                        quotedAt: new Date()
+                    },
+
+                    "delivery.status":
+                        "quoted",
+
+                    "delivery.reviewReason":
+                        null
+                },
 
                 $inc: {
                     paymentRevision: 1
                 }
             },
-
             {
                 new: true,
-
                 runValidators: true
             }
         );
 
     if (!updatedOrder) {
-
         throw quoteError(
             "Pedido alterado durante a cotação"
         );
     }
 
+    // O valor pago pelo cliente permanece intacto.
+
     return {
+        status: "renewed",
 
-        status:
-            samePrice
-                ? "renewed"
-                : "needs_review",
+        order: updatedOrder,
 
-        order: updatedOrder
+        originalFeeInCents,
 
+        currentFeeInCents:
+            quote.feeInCents,
+
+        differenceInCents
     };
 }
 
 module.exports = {
-
     ensureValidDeliveryQuote
-
 };
