@@ -1,6 +1,10 @@
 
 const router = require("express").Router();
 
+const {
+    rateLimit
+} = require("express-rate-limit");
+
 const auth = require("../middlewares/auth");
 
 const customerAuth = require(
@@ -8,51 +12,52 @@ const customerAuth = require(
 );
 
 const {
-
     createOrder,
-
     getOrders,
-
     getOrderById,
-
     updateOrderStatus,
-
     cancelOrder
-
 } = require("../controllers/orders");
 
 const {
-
     getCustomerOrderHistory,
-
     getOnlineManagementOrders,
-
-    prepareOnlineOrder
-
+    prepareOnlineOrder,
+    requestOnlineDelivery,
+    refreshOnlineDelivery,
+    recoverOnlineDelivery
 } = require("../controllers/onlineOrders");
 
 // =====================================
-// PEDIDOS DO SITE - ROTA ANTIGA
+// LIMITAR OPERAÇÕES EXTERNAS
+// =====================================
+
+const deliveryLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 10,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: req =>
+        `employee:${req.user._id}`,
+    message: {
+        message:
+            "Muitas solicitações. Aguarde antes de tentar novamente."
+    }
+});
+
+// =====================================
+// PEDIDOS ONLINE - ROTA ANTIGA
 // =====================================
 
 router.post(
-
     "/online",
-
     customerAuth,
-
     (req, res) => {
-
         return res.status(503).send({
-
             message:
-
                 "A finalização de pedidos online está " +
-
                 "temporariamente indisponível durante " +
-
                 "a integração do pagamento Pix."
-
         });
     }
 );
@@ -62,37 +67,50 @@ router.post(
 // =====================================
 
 router.get(
-
     "/my",
-
     customerAuth,
-
     getCustomerOrderHistory
-
 );
 
 // =====================================
-// PEDIDOS ONLINE - MANAGEMENT
+// MANAGEMENT
 // =====================================
 
 router.get(
-
     "/online/management",
-
     auth,
-
     getOnlineManagementOrders
-
 );
 
 router.patch(
-
     "/online/management/:orderId/prepare",
-
     auth,
-
     prepareOnlineOrder
+);
 
+// =====================================
+// ENTREGAS
+// =====================================
+
+router.post(
+    "/online/management/:orderId/delivery",
+    auth,
+    deliveryLimiter,
+    requestOnlineDelivery
+);
+
+router.post(
+    "/online/management/:orderId/delivery/refresh",
+    auth,
+    deliveryLimiter,
+    refreshOnlineDelivery
+);
+
+router.post(
+    "/online/management/:orderId/delivery/recover",
+    auth,
+    deliveryLimiter,
+    recoverOnlineDelivery
 );
 
 // =====================================
@@ -100,65 +118,41 @@ router.patch(
 // =====================================
 
 router.post(
-
     "/store",
-
     auth,
-
     (req, res, next) => {
-
         req.body.channel = "store";
-
         next();
-
     },
-
     createOrder
-
 );
 
 // =====================================
-// ADMIN / FUNCIONÁRIOS - SISTEMA ANTIGO
+// SISTEMA ANTIGO
 // =====================================
 
 router.get(
-
     "/",
-
     auth,
-
     getOrders
-
 );
 
 router.get(
-
     "/:orderId",
-
     auth,
-
     getOrderById
-
 );
 
 router.patch(
-
     "/:orderId/status",
-
     auth,
-
     updateOrderStatus
-
 );
 
 router.patch(
-
     "/:orderId/cancel",
-
     auth,
-
     cancelOrder
-
 );
 
 module.exports = router;
