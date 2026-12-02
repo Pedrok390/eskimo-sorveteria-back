@@ -1,103 +1,188 @@
+
 const Store = require("../../models/stores");
-const { getUberAccessToken } = require("./uberAuth");
 
-const UBER_API_URL = "https://api.uber.com";
+const {
+    getUberAccessToken
+} = require("./uberAuth");
 
-// Converte o endereço do nosso banco para o formato Uber
-const formatUberAddress = (address) => {
-  const requiredFields = [
-    "street",
-    "number",
-    "city",
-    "state",
-    "zipCode"
-  ];
+const UBER_API_URL =
+    "https://api.uber.com";
 
-  for (const field of requiredFields) {
-    if (!String(address?.[field] ?? "").trim()) {
-      throw new Error(`Endereço incompleto: ${field}`);
+// =====================================
+// FORMATAR ENDEREÇO
+// =====================================
+
+function formatUberAddress(address) {
+
+    const requiredFields = [
+        "street",
+        "number",
+        "city",
+        "state",
+        "zipCode"
+    ];
+
+    for (const field of requiredFields) {
+
+        if (
+            !String(address?.[field] ?? "").trim()
+        ) {
+
+            throw new Error(
+                `Endereço incompleto: ${field}`
+            );
+        }
     }
-  }
 
-  const streetLine =
-    `${address.street}, ${address.number}`;
+    const streetLine =
+        `${address.street}, ${address.number}`;
 
-  const extraLine = [
-    address.complement,
-    address.neighborhood
-  ]
-    .filter(Boolean)
-    .join(" - ");
+    const extraLine = [
+        address.complement,
+        address.neighborhood
+    ]
+        .filter(Boolean)
+        .join(" - ");
 
-  return JSON.stringify({
-    street_address: [streetLine, extraLine],
-    city: address.city,
-    state: address.state,
-    zip_code: String(address.zipCode).replace(/\D/g, ""),
-    country: "BR"
-  });
-};
+    return JSON.stringify({
 
-const createUberQuote = async ({ storeId, dropoffAddress }) => {
-  if (!storeId || !dropoffAddress) {
-    throw new Error("Loja e endereço de entrega são obrigatórios");
-  }
+        street_address: [
+            streetLine,
+            extraLine
+        ],
 
-  const store = await Store.findById(storeId);
+        city: address.city,
 
-  if (!store || !store.active) {
-    throw new Error("Loja não encontrada ou inativa");
-  }
+        state: address.state,
 
-  const customerId = process.env.UBER_CUSTOMER_ID;
+        zip_code: String(address.zipCode)
+            .replace(/\D/g, ""),
 
-  if (!customerId) {
-    throw new Error("UBER_CUSTOMER_ID não configurado");
-  }
+        country: "BR"
+    });
+}
 
-  const pickupAddress = formatUberAddress(store.address);
-  const destinationAddress = formatUberAddress(dropoffAddress);
+// =====================================
+// CRIAR COTAÇÃO UBER
+// =====================================
 
-  const token = await getUberAccessToken();
+async function createUberQuote({
 
-  const response = await fetch(
-    `${UBER_API_URL}/v1/customers/${encodeURIComponent(customerId)}/delivery_quotes`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        pickup_address: pickupAddress,
-        dropoff_address: destinationAddress
-      }),
-      signal: AbortSignal.timeout(15000)
+    storeId,
+
+    dropoffAddress
+
+}) {
+
+    if (!storeId || !dropoffAddress) {
+
+        throw new Error(
+            "Loja e endereço de entrega são obrigatórios"
+        );
     }
-  );
 
-  const data = await response.json();
+    const store =
+        await Store.findById(storeId);
 
-  if (!response.ok) {
-    const errorCode = data.code || data.error || "unknown";
+    if (!store || !store.active) {
 
-    throw new Error(
-      `Erro na cotação Uber (${response.status}): ${errorCode}`
+        throw new Error(
+            "Loja não encontrada ou inativa"
+        );
+    }
+
+    const customerId =
+        process.env.UBER_CUSTOMER_ID;
+
+    if (!customerId) {
+
+        throw new Error(
+            "UBER_CUSTOMER_ID não configurado"
+        );
+    }
+
+    const pickupAddress =
+        formatUberAddress(store.address);
+
+    const destinationAddress =
+        formatUberAddress(dropoffAddress);
+
+    const token =
+        await getUberAccessToken();
+
+    const response = await fetch(
+
+        `${UBER_API_URL}/v1/customers/${encodeURIComponent(customerId)}/delivery_quotes`,
+
+        {
+            method: "POST",
+
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+
+                pickup_address: pickupAddress,
+
+                dropoff_address: destinationAddress
+            }),
+
+            signal: AbortSignal.timeout(15000)
+        }
     );
-  }
 
-  if (!data.id || !Number.isInteger(data.fee)) {
-    throw new Error("Resposta de cotação inválida da Uber");
-  }
+    const data = await response.json();
 
-  return {
-    quoteId: data.id,
-    feeInCents: data.fee,
-    currency: (data.currency_type || data.currency || "").toUpperCase(),
-    durationMinutes: data.duration,
-    pickupDurationMinutes: data.pickup_duration,
-    expiresAt: data.expires
-  };
+    if (!response.ok) {
+
+        const errorCode =
+            data.code || data.error || "unknown";
+
+        throw new Error(
+            `Erro na cotação Uber (${response.status}): ${errorCode}`
+        );
+    }
+
+    if (
+        !data.id ||
+        !Number.isSafeInteger(data.fee) ||
+        data.fee < 0
+    ) {
+
+        throw new Error(
+            "Resposta de cotação inválida da Uber"
+        );
+    }
+
+    return {
+
+        quoteId: data.id,
+
+        feeInCents: data.fee,
+
+        currency: (
+            data.currency_type ||
+            data.currency ||
+            ""
+        ).toUpperCase(),
+
+        durationMinutes:
+            data.duration,
+
+        pickupDurationMinutes:
+            data.pickup_duration,
+
+        expiresAt:
+            data.expires
+    };
+}
+
+module.exports = {
+
+    createUberQuote,
+
+    formatUberAddress
+
 };
-
-module.exports = { createUberQuote };
