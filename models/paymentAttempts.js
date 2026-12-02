@@ -8,6 +8,12 @@ const paymentAttemptSchema = new mongoose.Schema(
             ref: "Payment",
             required: true
         },
+        requestId: {
+            type: String,
+            required: true,
+            trim: true,
+            maxlength: 128
+        },
 
         // PROVEDOR DE PAGAMENTO
 
@@ -255,6 +261,15 @@ paymentAttemptSchema.index(
         merchantAccount: 1,
         environment: 1,
         idempotencyKey: 1
+    },
+    {
+        unique: true
+    }
+);
+paymentAttemptSchema.index(
+    {
+        payment: 1,
+        requestId: 1
     },
     {
         unique: true
