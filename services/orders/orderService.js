@@ -2,12 +2,15 @@
 const mongoose = require("mongoose");
 
 const Checkout = require("../../models/checkouts");
+
 const Order = require("../../models/orders");
+
 const Store = require("../../models/stores");
 
 const {
     reserveOrderStock
 } = require("../stock/stockReservationService");
+
 const {
     toCents
 } = require("../../utils/money");
@@ -39,32 +42,46 @@ function buildOnlineOrderData(checkout) {
 
     if (
         !calculated ||
+
         !Array.isArray(calculated.items) ||
+
         calculated.items.length === 0 ||
+
         calculated.channel !== "online" ||
+
         String(calculated.store) !==
             String(checkout.store) ||
+
         checkout.currency !== "BRL" ||
+
         toCents(calculated.total) !==
             checkout.amountInCents ||
+
         toCents(calculated.deliveryFee) !==
             checkout.delivery.feeInCents
     ) {
+
         throw orderError(
             "Dados financeiros do checkout inconsistentes"
         );
     }
 
+    // =====================================
     // PRODUTOS
+    // =====================================
 
     const items = calculated.items.map(item => {
 
         if (
             !mongoose.isValidObjectId(item.product) ||
+
             !mongoose.isValidObjectId(item.storeProduct) ||
+
             !Number.isSafeInteger(item.quantity) ||
+
             item.quantity <= 0
         ) {
+
             throw orderError(
                 "Produto do checkout inválido"
             );
@@ -85,9 +102,11 @@ function buildOnlineOrderData(checkout) {
             originalUnitPrice:
                 item.originalUnitPrice,
 
-            unitPrice: item.unitPrice,
+            unitPrice:
+                item.unitPrice,
 
-            subtotal: item.subtotal,
+            subtotal:
+                item.subtotal,
 
             promotion:
                 item.promotion || undefined
@@ -106,7 +125,9 @@ function buildOnlineOrderData(checkout) {
 
         checkout: checkout._id,
 
+        // =====================================
         // NOVO SISTEMA FINANCEIRO
+        // =====================================
 
         paymentSchemaVersion: 2,
 
@@ -119,7 +140,9 @@ function buildOnlineOrderData(checkout) {
 
         paidAt: null,
 
+        // =====================================
         // CLIENTE
+        // =====================================
 
         client: checkout.client,
 
@@ -137,25 +160,36 @@ function buildOnlineOrderData(checkout) {
 
             address: {
 
-                street: address.street,
+                street:
+                    address.street,
 
-                number: address.number,
+                number:
+                    address.number,
 
-                complement: address.complement,
+                complement:
+                    address.complement,
 
-                neighborhood: address.neighborhood,
+                neighborhood:
+                    address.neighborhood,
 
-                city: address.city,
+                city:
+                    address.city,
 
-                state: address.state,
+                state:
+                    address.state,
 
-                zipCode: address.zipCode,
+                zipCode:
+                    address.zipCode,
 
-                reference: address.reference
+                reference:
+                    address.reference
+
             }
         },
 
-        // PRODUTOS
+        // =====================================
+        // PRODUTOS E VALORES
+        // =====================================
 
         items,
 
@@ -171,7 +205,9 @@ function buildOnlineOrderData(checkout) {
         adjustedSubtotal:
             calculated.adjustedSubtotal,
 
+        // =====================================
         // AJUSTES DO PDV
+        // =====================================
 
         manualDiscount: {
 
@@ -193,12 +229,16 @@ function buildOnlineOrderData(checkout) {
 
         },
 
-        // TAXA DE SERVIÇO DA LOJA
+        // =====================================
+        // TAXA DE SERVIÇO
+        // =====================================
 
         serviceFee:
             calculated.serviceFeeDetails,
 
+        // =====================================
         // ENTREGA
+        // =====================================
 
         fulfillmentMethod:
             checkout.fulfillmentMethod,
@@ -220,9 +260,12 @@ function buildOnlineOrderData(checkout) {
             deliveryId: null,
 
             status: "quoted"
+
         },
 
+        // =====================================
         // VALOR TOTAL
+        // =====================================
 
         total: calculated.total,
 
@@ -253,15 +296,22 @@ async function createOrderFromCheckout({
 
 }) {
 
+    // VALIDAR AMBIENTE
+
     if (
         process.env.PAYMENTS_V2_ENABLED !== "true" ||
-        String(storeId) !== process.env.MP_TEST_STORE_ID
+
+        String(storeId) !==
+            process.env.MP_TEST_STORE_ID
     ) {
+
         throw orderError(
             "Criação de pedidos V2 indisponível",
             503
         );
     }
+
+    // VALIDAR IDENTIFICADORES
 
     if (
         ![
@@ -270,6 +320,7 @@ async function createOrderFromCheckout({
             storeId
         ].every(id => mongoose.isValidObjectId(id))
     ) {
+
         throw orderError(
             "Identificadores inválidos",
             400
@@ -285,7 +336,9 @@ async function createOrderFromCheckout({
 
         await session.withTransaction(async () => {
 
+            // =====================================
             // BUSCAR CHECKOUT DO CLIENTE
+            // =====================================
 
             const checkout =
                 await Checkout.findOne({
@@ -308,7 +361,9 @@ async function createOrderFromCheckout({
                 );
             }
 
+            // =====================================
             // IMPEDIR PEDIDOS DUPLICADOS
+            // =====================================
 
             const existing =
                 await Order.findOne({
@@ -332,20 +387,32 @@ async function createOrderFromCheckout({
                 return;
             }
 
+            // =====================================
             // VALIDAR CHECKOUT
+            // =====================================
 
             if (
                 checkout.status !== "open" ||
+
                 checkout.fulfillmentMethod !== "delivery" ||
+
                 !checkout.expiresAt ||
+
                 checkout.expiresAt <= new Date() ||
+
                 !checkout.delivery.expiresAt ||
+
                 checkout.delivery.expiresAt <= new Date()
             ) {
+
                 throw orderError(
                     "Checkout expirado ou indisponível"
                 );
             }
+
+            // =====================================
+            // VALIDAR LOJA
+            // =====================================
 
             const store =
                 await Store.findOne({
@@ -358,45 +425,59 @@ async function createOrderFromCheckout({
 
             if (
                 !store ||
+
                 store.onlineOrderSettings
                     ?.paymentMethods
                     ?.pix
                     ?.enabled === false
             ) {
+
                 throw orderError(
                     "Loja ou pagamento indisponível"
                 );
             }
 
+            // =====================================
             // RESERVAR O CHECKOUT
+            // =====================================
 
             const submittedCheckout =
                 await Checkout.findOneAndUpdate(
 
                     {
+
                         _id: checkout._id,
 
                         status: "open",
 
                         expiresAt: {
+
                             $gt: new Date()
+
                         },
 
                         "delivery.expiresAt": {
+
                             $gt: new Date()
+
                         }
                     },
 
                     {
+
                         $set: {
+
                             status: "submitted"
+
                         }
                     },
 
                     {
+
                         new: true,
 
                         session
+
                     }
                 );
 
@@ -407,25 +488,41 @@ async function createOrderFromCheckout({
                 );
             }
 
+            // =====================================
             // CRIAR PEDIDO
+            // =====================================
 
             const createdOrders =
                 await Order.create(
 
                     [
+
                         buildOnlineOrderData(
                             submittedCheckout
                         )
+
                     ],
 
                     { session }
                 );
-            
-            await reserveOrderStock({
-                order,
-                session
-            });
+
+            // =====================================
+            // ATRIBUIR PEDIDO
+            // =====================================
+
             order = createdOrders[0];
+
+            // =====================================
+            // RESERVAR ESTOQUE
+            // =====================================
+
+            await reserveOrderStock({
+
+                order,
+
+                session
+
+            });
 
         });
 
