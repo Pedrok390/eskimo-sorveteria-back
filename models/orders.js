@@ -53,6 +53,33 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       default: null
   },
+  stockReservation: {
+      status: {
+          type: String,
+          enum: [
+              "none",
+              "reserved",
+              "consumed",
+              "released"
+          ],
+          default: "none"
+      },
+
+      reservedAt: {
+          type: Date,
+          default: null
+      },
+
+      consumedAt: {
+          type: Date,
+          default: null
+      },
+
+      releasedAt: {
+          type: Date,
+          default: null
+      }
+  },
 
     // =====================================
     // CLIENTE
@@ -385,6 +412,34 @@ const orderSchema = new mongoose.Schema(
         type: Date,
         default: null
       },
+      latestQuote: {
+
+          quoteId: {
+              type: String,
+              default: null
+          },
+
+          feeInCents: {
+              type: Number,
+              default: null,
+              min: 0
+          },
+
+          expiresAt: {
+              type: Date,
+              default: null
+          },
+
+          quotedAt: {
+              type: Date,
+              default: null
+          }
+      },
+
+reviewReason: {
+    type: String,
+    default: null
+},
     },
 
     // =====================================
@@ -535,6 +590,11 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({
   store: 1,
   createdAt: -1
+});
+orderSchema.index({
+    store: 1,
+    "stockReservation.status": 1,
+    "stockReservation.reservedAt": 1
 });
 
 orderSchema.index({

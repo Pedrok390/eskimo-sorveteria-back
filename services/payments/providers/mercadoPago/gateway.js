@@ -276,10 +276,115 @@ async function getPixPayment(paymentId) {
     return mapPayment(payment);
 }
 
+
+async function findPaymentIdByReference(externalReference) {
+
+    if (
+        typeof externalReference !== "string" ||
+        !/^eskimo-attempt:[a-f0-9]{24}$/i.test(externalReference)
+    ) {
+        throw new Error(
+            "Referência externa inválida"
+        );
+    }
+
+    const params = new URLSearchParams({
+
+        external_reference: externalReference,
+
+        sort: "date_created",
+
+        criteria: "desc",
+
+        range: "date_created",
+
+        begin_date: "NOW-30DAYS",
+
+        end_date: "NOW",
+
+        limit: "2"
+    });
+
+    const response = await mercadoPagoRequest(
+        `/v1/payments/search?${params.toString()}`
+    );
+
+    const total = response.paging?.total;
+    const payments = response.results;
+
+    if (
+        !Array.isArray(payments) ||
+        !Number.isSafeInteger(total) ||
+        total < 0
+    ) {
+        throw new Error(
+            "Resultado da pesquisa inválido"
+        );
+    }
+
+    if (total === 0 && payments.length === 0) {
+
+        return null;
+    }
+
+    if (total !== 1 || payments.length !== 1) {
+
+        throw new Error(
+            "Mais de uma cobrança ou resultado inconsistente"
+        );
+    }
+
+    const payment = payments[0];
+
+    if (
+        payment.external_reference !== externalReference ||
+        !/^\d+$/.test(String(payment.id))
+    ) {
+        throw new Error(
+            "Cobrança externa incompatível"
+        );
+    }
+
+    return String(payment.id);
+}
+
+async function cancelPixPayment(paymentId) {
+
+    const id = String(paymentId);
+
+    if (!/^\d+$/.test(id)) {
+
+        throw new Error(
+            "Identificador do pagamento inválido"
+        );
+    }
+
+    await mercadoPagoRequest(
+
+        `/v1/payments/${id}`,
+
+        {
+            method: "PUT",
+
+            body: {
+                status: "cancelled"
+            }
+        }
+    );
+
+    // Consultar novamente a situação real.
+
+    return getPixPayment(id);
+}
+
 module.exports = {
 
     createPixPayment,
 
-    getPixPayment
+    getPixPayment,
+
+    findPaymentIdByReference,
+
+    cancelPixPayment
 
 };

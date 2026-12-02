@@ -31,6 +31,12 @@ const storeProductSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    reservedStock: {
+      type: Number,
+      default: 0,
+      min: 0,
+      validate: Number.isSafeInteger
+    },
 
     minimumStock: {
       type: Number,

@@ -4,6 +4,9 @@ const Promotion = require("../models/promotions");
 
 const Store = require("../models/stores");
 
+const {
+    getAvailableStock
+} = require("./stock");
 
 async function calculateCart({
   storeId,
@@ -247,13 +250,16 @@ async function calculateCart({
          * pelo sistema de StockMovement.
          */
 
-        if (
-          storeProduct.stock <
-          item.quantity
-        ) {
-          throw new Error(
-            `Estoque insuficiente para ${storeProduct.product.name}`
-          );
+        const availableStock =
+            getAvailableStock(storeProduct);
+
+        if (availableStock < item.quantity) {
+
+            throw new Error(
+                `Estoque insuficiente para ` +
+                `${storeProduct.product.name}. ` +
+                `Disponível: ${availableStock}`
+            );
         }
 
 

@@ -2,6 +2,10 @@
 const mongoose = require("mongoose");
 const Store = require("../models/stores");
 const StoreProduct = require("../models/storeProducts");
+const {
+    getAvailableStock,
+    availableStockExpression
+} = require("../utils/stock");
 
 module.exports.getStoreCatalog = async (req, res, next) => {
   try {
@@ -37,12 +41,20 @@ module.exports.getStoreCatalog = async (req, res, next) => {
     // =====================================
 
     const storeProducts = await StoreProduct.find({
-      store: storeId,
-      available: true,
-      availableOnline: true,
-      stock: { $gt: 0 }
+        store: storeId,
+
+        available: true,
+
+        availableOnline: true,
+
+        $expr: {
+            $gt: [
+                availableStockExpression(),
+                0
+            ]
+        }
     })
-      .select("product price stock")
+      .select("product price stock reservedStock")
       .populate({
         path: "product",
         select:
@@ -80,7 +92,7 @@ module.exports.getStoreCatalog = async (req, res, next) => {
 
         price: item.price,
 
-        stock: item.stock,
+        stock: getAvailableStock(item),
 
         available: true,
 

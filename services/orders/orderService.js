@@ -6,6 +6,9 @@ const Order = require("../../models/orders");
 const Store = require("../../models/stores");
 
 const {
+    reserveOrderStock
+} = require("../stock/stockReservationService");
+const {
     toCents
 } = require("../../utils/money");
 
@@ -417,7 +420,11 @@ async function createOrderFromCheckout({
 
                     { session }
                 );
-
+            
+            await reserveOrderStock({
+                order,
+                session
+            });
             order = createdOrders[0];
 
         });

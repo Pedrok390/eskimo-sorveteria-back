@@ -97,7 +97,7 @@ async function claimAttempt({
                     status: "pending",
                     paymentSchemaVersion: 2,
                     paymentEnvironment: "test",
-
+                    "stockReservation.status": "reserved",
                     paymentStatus: {
                         $in: [
                             ORDER_PAYMENT_STATUS.UNPAID,

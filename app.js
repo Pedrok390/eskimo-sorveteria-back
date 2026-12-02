@@ -20,6 +20,9 @@ const mercadoPagoWebhookRouter = require("./routes/mercadoPagoWebhook");
 const paymentTerminalsRouter = require(
     "./routes/paymentTerminals"
 );
+const checkoutV2Router = require(
+    "./routes/checkoutV2"
+);
 
 const app = express();
 
@@ -68,6 +71,10 @@ app.use("/webhooks/mercadopago",mercadoPagoWebhookRouter);
 app.use(
     "/payment-terminals",
     paymentTerminalsRouter
+);
+app.use(
+    "/checkout/v2",
+    checkoutV2Router
 );
 
 app.use((req, res) => {

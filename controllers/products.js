@@ -374,18 +374,58 @@ module.exports.updateProduct = async (req, res, next) => {
         availableOnline === true ||
         availableOnline === "true";
     }
+    const stockFilter = {
+      _id: storeProduct._id
+    };
 
-    const updatedStoreProduct =
-      await StoreProduct.findByIdAndUpdate(
-        storeProduct._id,
-        {
-          $set: storeProductUpdate
-        },
-        {
-          new: true,
-          runValidators: true
+    if (storeProductUpdate.stock !== undefined) {
+
+        if (
+            !Number.isFinite(storeProductUpdate.stock) ||
+            storeProductUpdate.stock < 0
+        ) {
+            return res.status(400).send({
+                message: "Estoque inválido"
+            });
         }
-      ).populate("product");
+
+        stockFilter.$expr = {
+
+            $lte: [
+                {
+                    $ifNull: [
+                        "$reservedStock",
+                        0
+                    ]
+                },
+                storeProductUpdate.stock
+            ]
+        };
+    }
+    const updatedStoreProduct =
+        await StoreProduct.findOneAndUpdate(
+
+            stockFilter,
+
+            {
+                $set: storeProductUpdate
+            },
+
+            {
+                new: true,
+                runValidators: true
+            }
+
+        ).populate("product");
+
+    if (!updatedStoreProduct) {
+
+        return res.status(409).send({
+            message:
+                "Não foi possível atualizar o estoque. " +
+                "Verifique as reservas existentes."
+        });
+    }
 
     // =========================
     // APAGAR IMAGEM ANTIGA

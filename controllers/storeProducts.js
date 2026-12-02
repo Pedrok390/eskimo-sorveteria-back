@@ -45,8 +45,39 @@ module.exports.updateStoreProduct = (req, res, next) => {
     availableOnline
   } = req.body;
 
-  StoreProduct.findByIdAndUpdate(
-    storeProductId,
+  const filter = {
+    _id: storeProductId
+  };
+
+  if (stock !== undefined) {
+
+      const numericStock = Number(stock);
+
+      if (
+          stock === null ||
+          stock === "" ||
+          !Number.isFinite(numericStock) ||
+          numericStock < 0
+      ) {
+          return res.status(400).send({
+              message: "Estoque inválido"
+          });
+      }
+
+      filter.$expr = {
+          $lte: [
+              {
+                  $ifNull: [
+                      "$reservedStock",
+                      0
+                  ]
+              },
+              numericStock
+          ]
+      };
+  }
+  StoreProduct.findOneAndUpdate(
+    filter,
     {
       $set: {
         ...(price !== undefined && { price }),
@@ -64,11 +95,14 @@ module.exports.updateStoreProduct = (req, res, next) => {
   )
     .populate("product")
     .then((storeProduct) => {
+      
       if (!storeProduct) {
-        return res.status(404).send({
-          message: "Produto da loja não encontrado"
+        return res.status(409).send({
+            message:
+                "Produto não encontrado ou estoque " +
+                "inferior à quantidade reservada"
         });
-      }
+    }
 
       return res.send(storeProduct);
     })

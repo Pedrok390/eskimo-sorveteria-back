@@ -2,6 +2,10 @@ const StoreProduct = require("../models/storeProducts");
 
 const StockMovement = require("../models/stockMovements");
 
+const {
+    getAvailableStock,
+    availableStockExpression
+} = require("./stock");
 
 const ALLOWED_TYPES = [
   "purchase",
@@ -66,11 +70,18 @@ async function moveStock({
 
   const filter = {_id: storeProductId};
 
-
   if (direction === "out") {
-    filter.stock = {
-      $gte: numericQuantity
-    };
+
+      filter.$expr = {
+
+          $gte: [
+
+              availableStockExpression(),
+
+              numericQuantity
+
+          ]
+      };
   }
 
 
@@ -156,9 +167,19 @@ async function moveStock({
 
 
     if (direction === "out") {
-      throw new Error(
-        `Estoque insuficiente para o produto. Estoque atual: ${existingStoreProduct.stock}`
-      );
+
+        const availableStock =
+            getAvailableStock(existingStoreProduct);
+
+        throw Object.assign(
+
+            new Error(
+                `Estoque insuficiente. ` +
+                `Disponível: ${availableStock}`
+            ),
+
+            { statusCode: 409 }
+        );
     }
 
 
