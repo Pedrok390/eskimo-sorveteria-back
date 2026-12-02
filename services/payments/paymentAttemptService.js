@@ -278,7 +278,7 @@ async function createPaymentAttempt({
 
                         expiresAt:
                             configuration.processingMode === "integrated"
-                                ? new Date(Date.now() + 31 * 60 * 1000)
+                                ? new Date(Date.now() + 60 * 60 * 1000)
                                 : null,
 
                         active: true

@@ -246,7 +246,11 @@ const paymentAttemptSchema = new mongoose.Schema(
         lastSyncedAt: {
             type: Date,
             default: null
-        }
+        },
+        dispatchStartedAt: {
+            type: Date,
+            default: null
+        },
     },
     {
         timestamps: true

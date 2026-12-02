@@ -139,6 +139,18 @@ function normalizePayment(attempt, payment) {
         );
     }
 
+    const expiresAt = payment.expiresAt
+        ? new Date(payment.expiresAt)
+        : null;
+
+    if (
+        expiresAt &&
+        !Number.isFinite(expiresAt.getTime())
+    ) {
+        throw new Error(
+            "Data de expiração inválida"
+        );
+    }
     return {
 
         providerPaymentId:
@@ -164,6 +176,17 @@ function normalizePayment(attempt, payment) {
         approvedAt,
 
         providerUpdatedAt,
+
+        expiresAt,
+            pix: {
+                qrCode: payment.qrCode || null,
+
+                qrCodeBase64:
+                    payment.qrCodeBase64 || null,
+
+                ticketUrl:
+                    payment.ticketUrl || null
+            },
 
         lastSyncedAt: new Date()
     };
@@ -240,24 +263,10 @@ function createMercadoPagoAdapter(gateway) {
 
             });
 
-            return {
-
-                ...normalizePayment(attempt, payment),
-
-                pix: {
-
-                    qrCode:
-                        payment.qrCode || null,
-
-                    qrCodeBase64:
-                        payment.qrCodeBase64 || null,
-
-                    ticketUrl:
-                        payment.ticketUrl || null
-                },
-
-                expiresAt
-            };
+            return normalizePayment(
+                attempt,
+                payment
+            );
         },
 
         // CONSULTAR COBRANÇA

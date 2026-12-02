@@ -130,7 +130,11 @@ const orderSchema = new mongoose.Schema(
         zipCode: {
           type: String,
           default: ""
-        }
+        },
+        reference: {
+          type: String,
+          default: ""
+      },
       }
     },
 
@@ -145,7 +149,11 @@ const orderSchema = new mongoose.Schema(
           ref: "Product",
           required: true
         },
-
+        storeProduct: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "StoreProduct",
+          default: null
+        },
         name: {
           type: String,
           required: true
@@ -342,7 +350,11 @@ const orderSchema = new mongoose.Schema(
     // =====================================
     // ENTREGA
     // =====================================
-
+    fulfillmentMethod: {
+      type: String,
+      enum: ["delivery", "in_store"],
+      default: null
+    },
     deliveryFee: {
       type: Number,
       default: 0,
@@ -368,7 +380,11 @@ const orderSchema = new mongoose.Schema(
       status: {
         type: String,
         default: null
-      }
+      },
+      quoteExpiresAt: {
+        type: Date,
+        default: null
+      },
     },
 
     // =====================================

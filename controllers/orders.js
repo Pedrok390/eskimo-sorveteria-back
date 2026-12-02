@@ -28,7 +28,11 @@ module.exports.getOrders = async (
       status
     } = req.query;
 
-    const filter = {};
+    const filter = {
+      paymentSchemaVersion: {
+          $ne: 2
+      }
+    };
 
     if (storeId) {
       filter.store = storeId;
@@ -73,9 +77,13 @@ module.exports.getOrderById = async (
 ) => {
   try {
     const order =
-      await Order.findById(
-        req.params.orderId
-      )
+      Order.findOne({
+          _id: req.params.orderId,
+
+          paymentSchemaVersion: {
+              $ne: 2
+          }
+      })
         .populate("store")
         .populate("client")
         .populate(
@@ -716,19 +724,22 @@ module.exports.updateOrderStatus = async (
       });
     }
 
-    const order =
-      await Order.findByIdAndUpdate(
-        req.params.orderId,
-
+    const order = await Order.findOneAndUpdate(
         {
-          status
+            _id: req.params.orderId,
+
+            paymentSchemaVersion: {
+                $ne: 2
+            }
         },
 
+        { status },
+
         {
-          new: true,
-          runValidators: true
+            new: true,
+            runValidators: true
         }
-      );
+    );
 
     if (!order) {
       return res.status(404).send({
