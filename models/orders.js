@@ -352,7 +352,7 @@ const orderSchema = new mongoose.Schema(
     // =====================================
     fulfillmentMethod: {
       type: String,
-      enum: ["delivery", "in_store"],
+      enum: ["delivery", "pickup", "in_store"],
       default: null
     },
     deliveryFee: {

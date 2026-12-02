@@ -77,7 +77,7 @@ module.exports.getOrderById = async (
 ) => {
   try {
     const order =
-      Order.findOne({
+      await Order.findOne({
           _id: req.params.orderId,
 
           paymentSchemaVersion: {
@@ -785,10 +785,14 @@ module.exports.cancelOrder = async (
         // BUSCAR PEDIDO
         // =================================
 
-        const order =
-          await Order.findById(
-            req.params.orderId
-          ).session(session);
+        const order = await Order.findOne({
+            _id: req.params.orderId,
+
+            paymentSchemaVersion: {
+                $ne: 2
+            }
+
+        }).session(session);
 
 
         if (!order) {
@@ -1162,17 +1166,29 @@ function roundMoney(value) {
   );
 }
 
-module.exports.getMyOrders = async (req, res, next) => {
-  try {
-    const orders = await Order.find({
-      client: req.client._id,
-      channel: "online"
-    })
-      .select("_id items status total createdAt")
-      .sort({ createdAt: -1 })
 
-    return res.send(orders)
-  } catch (error) {
-    next(error)
-  }
-}
+module.exports.getMyOrders = async (req, res, next) => {
+
+    try {
+
+        const orders = await Order.find({
+
+            client: req.client._id,
+
+            channel: "online",
+
+            paymentSchemaVersion: {
+                $ne: 2
+            }
+
+        })
+            .select("_id items status total createdAt")
+            .sort({ createdAt: -1 });
+
+        return res.send(orders);
+
+    } catch (error) {
+
+        return next(error);
+    }
+};
