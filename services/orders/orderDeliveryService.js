@@ -19,6 +19,10 @@ const {
     getUberDelivery
 } = require("../uber/uberDeliveries");
 
+// =====================================
+// CONSTANTES
+// =====================================
+
 const UBER_STATUSES = [
     "pending",
     "pickup",
@@ -41,16 +45,18 @@ const TERMINAL_STATUSES = [
     "returned"
 ];
 
+const MAX_HISTORY_ENTRIES = 100;
+
+// =====================================
+// ERROS E AMBIENTE
+// =====================================
+
 function deliveryError(message, statusCode = 409) {
     return Object.assign(
         new Error(message),
         { statusCode }
     );
 }
-
-// =====================================
-// VALIDAR AMBIENTE
-// =====================================
 
 function validateEnvironment(orderId, storeId) {
     const account = validateUberEnvironment();
@@ -103,7 +109,7 @@ function deliveryFilter(orderId, storeId, account) {
 }
 
 // =====================================
-// NORMALIZAR DADOS EXTERNOS
+// NORMALIZAR INFORMAÇÕES
 // =====================================
 
 function optionalString(value) {
@@ -153,7 +159,58 @@ function normalizeTrackingUrl(value) {
 }
 
 // =====================================
-// IDENTIFICAR ENTREGADOR
+// VALIDAR FOTO DO ENTREGADOR
+// =====================================
+
+function normalizeCourierPhoto(value) {
+    if (
+        typeof value !== "string" ||
+        !value.trim() ||
+        value.length > 4096
+    ) {
+        return null;
+    }
+
+    try {
+        const url = new URL(value);
+
+        const allowedDomains = [
+            "uber.com",
+            "ubereats.com",
+            "uberinternal.com"
+        ];
+
+        const allowedDomain = allowedDomains.some(
+            domain =>
+                url.hostname === domain ||
+                url.hostname.endsWith(`.${domain}`)
+        );
+
+        // CDN utilizado nos exemplos oficiais da Uber.
+
+        const allowedCdn =
+            url.hostname ===
+                "d1w2poirtb3as9.cloudfront.net";
+
+        if (
+            url.protocol !== "https:" ||
+            url.username ||
+            url.password ||
+            url.port ||
+            (!allowedDomain && !allowedCdn)
+        ) {
+            return null;
+        }
+
+        return url.href;
+
+    } catch {
+        return null;
+    }
+}
+
+// =====================================
+// IDENTIFICAÇÃO DO ENTREGADOR
 // =====================================
 
 function normalizeCourier(courier) {
@@ -167,6 +224,9 @@ function normalizeCourier(courier) {
     const normalized = {
         name:
             optionalString(courier.name),
+
+        photoUrl:
+            normalizeCourierPhoto(courier.img_href),
 
         vehicleLicensePlate:
             optionalString(
@@ -197,6 +257,102 @@ function normalizeCourier(courier) {
 }
 
 // =====================================
+// HISTÓRICO DA ENTREGA
+// =====================================
+
+function appendHistoryEvent(delivery, event) {
+    if (!Array.isArray(delivery.history)) {
+        delivery.history = [];
+    }
+
+    delivery.history.push(event);
+
+    // Limitar o crescimento do documento.
+
+    if (
+        delivery.history.length > MAX_HISTORY_ENTRIES
+    ) {
+        delivery.history.splice(
+            0,
+            delivery.history.length - MAX_HISTORY_ENTRIES
+        );
+    }
+}
+
+function registerDeliveryHistory({
+    delivery,
+    incomingStatus,
+    incomingDate,
+    courierImminent
+}) {
+    if (!UBER_STATUSES.includes(incomingStatus)) {
+        return;
+    }
+
+    const history = delivery.history || [];
+
+    const lastStatusEvent = [...history]
+        .reverse()
+        .find(
+            item => item.event === "status_changed"
+        );
+
+    const observedAt = new Date();
+
+    // Registrar apenas quando houver uma nova etapa.
+
+    if (
+        !lastStatusEvent ||
+        lastStatusEvent.providerStatus !==
+            incomingStatus
+    ) {
+        appendHistoryEvent(delivery, {
+            event: "status_changed",
+            providerStatus: incomingStatus,
+            observedAt,
+            providerUpdatedAt: incomingDate || null
+        });
+    }
+
+    // Registrar proximidade sem gerar duplicações.
+
+    if (courierImminent !== true) {
+        return;
+    }
+
+    let proximityEvent = null;
+
+    if (incomingStatus === "pickup") {
+        proximityEvent = "courier_near_pickup";
+    }
+
+    if (
+        ["pickup_complete", "dropoff"]
+            .includes(incomingStatus)
+    ) {
+        proximityEvent = "courier_near_dropoff";
+    }
+
+    if (!proximityEvent) {
+        return;
+    }
+
+    const alreadyRegistered =
+        delivery.history.some(
+            item => item.event === proximityEvent
+        );
+
+    if (!alreadyRegistered) {
+        appendHistoryEvent(delivery, {
+            event: proximityEvent,
+            providerStatus: incomingStatus,
+            observedAt,
+            providerUpdatedAt: incomingDate || null
+        });
+    }
+}
+
+// =====================================
 // SINCRONIZAR RESULTADO DA UBER
 // =====================================
 
@@ -212,6 +368,7 @@ async function applyUberDeliveryResult({
 
     try {
         await session.withTransaction(async () => {
+
             const delivery =
                 await Delivery.findById(
                     deliveryId
@@ -247,7 +404,7 @@ async function applyUberDeliveryResult({
                 );
             }
 
-            // VALIDAR IDENTIDADE.
+            // VALIDAR IDENTIDADE
 
             if (
                 providerResult?.live_mode !== false ||
@@ -275,7 +432,7 @@ async function applyUberDeliveryResult({
             const incomingDate =
                 optionalDate(providerResult.updated);
 
-            // IGNORAR RESULTADOS ANTIGOS.
+            // IGNORAR RESULTADOS ANTIGOS
 
             if (
                 incomingDate &&
@@ -286,7 +443,7 @@ async function applyUberDeliveryResult({
                 return;
             }
 
-            // BLOQUEAR ALTERAÇÕES CONCORRENTES.
+            // BLOQUEAR ALTERAÇÕES CONCORRENTES
 
             const order =
                 await Order.findOneAndUpdate(
@@ -300,7 +457,7 @@ async function applyUberDeliveryResult({
                         }
                     },
                     {
-                        new: true,
+                        returnDocument: "after",
                         session
                     }
                 );
@@ -340,7 +497,7 @@ async function applyUberDeliveryResult({
 
             let reviewReason = null;
 
-            // PRESERVAR PENDÊNCIAS ANTERIORES.
+            // PRESERVAR PENDÊNCIAS ANTERIORES
 
             if (
                 delivery.status === "needs_review" &&
@@ -359,13 +516,7 @@ async function applyUberDeliveryResult({
                     "unsupported_provider_status";
             }
 
-            // =====================================
             // VALIDAR FRETE
-            // =====================================
-
-            // Uma diferença de preço não exige análise.
-            // Apenas valores inválidos ou moeda incorreta
-            // devem interromper o fluxo.
 
             if (
                 !validFee ||
@@ -383,7 +534,7 @@ async function applyUberDeliveryResult({
                     "delivery_quote_mismatch";
             }
 
-            // VALIDAR PAGAMENTO E ESTOQUE.
+            // VALIDAR PAGAMENTO E ESTOQUE
 
             if (
                 order.paymentStatus !== "paid" ||
@@ -405,7 +556,7 @@ async function applyUberDeliveryResult({
                     "order_operational_review";
             }
 
-            // IMPEDIR REGRESSÃO INCONSISTENTE.
+            // IMPEDIR REGRESSÃO INCONSISTENTE
 
             if (
                 TERMINAL_STATUSES.includes(previousStatus) &&
@@ -433,6 +584,23 @@ async function applyUberDeliveryResult({
                     "delivery_status_regression";
             }
 
+            // =====================================
+            // REGISTRAR HISTÓRICO
+            // =====================================
+
+            // Registrar apenas estados observados e
+            // sem inconsistências identificadas.
+
+            if (!reviewReason) {
+                registerDeliveryHistory({
+                    delivery,
+                    incomingStatus,
+                    incomingDate,
+                    courierImminent:
+                        providerResult.courier_imminent
+                });
+            }
+
             if (
                 ["canceled", "returned"].includes(
                     incomingStatus
@@ -443,7 +611,7 @@ async function applyUberDeliveryResult({
             }
 
             // =====================================
-            // REGISTRAR DADOS DA UBER
+            // REGISTRAR INFORMAÇÕES DA UBER
             // =====================================
 
             delivery.providerDeliveryId =
@@ -452,8 +620,7 @@ async function applyUberDeliveryResult({
             delivery.providerStatus =
                 incomingStatus || null;
 
-            // Registrar o custo informado pela Uber.
-            // Nunca alterar order.deliveryFee.
+            // Nunca alterar o frete pago pelo cliente.
 
             if (
                 validFee &&
@@ -483,7 +650,7 @@ async function applyUberDeliveryResult({
                 providerResult.courier_imminent === true;
 
             // =====================================
-            // IDENTIFICAÇÃO DO ENTREGADOR
+            // ENTREGADOR E FOTO
             // =====================================
 
             const courier =
@@ -551,7 +718,7 @@ async function applyUberDeliveryResult({
                 order.delivery.reviewReason =
                     null;
 
-                // ATUALIZAR STATUS OPERACIONAL.
+                // ATUALIZAR STATUS OPERACIONAL
 
                 if (
                     COLLECTED_STATUSES.includes(
@@ -596,6 +763,7 @@ async function markUnknownDispatch(delivery) {
 
     try {
         await session.withTransaction(async () => {
+
             const order =
                 await Order.findOneAndUpdate(
                     {
@@ -616,7 +784,7 @@ async function markUnknownDispatch(delivery) {
                         }
                     },
                     {
-                        new: true,
+                        returnDocument: "after",
                         session
                     }
                 );
@@ -647,7 +815,7 @@ async function markUnknownDispatch(delivery) {
                         }
                     },
                     {
-                        new: true,
+                        returnDocument: "after",
                         session
                     }
                 );
@@ -693,7 +861,7 @@ async function dispatchOrderDelivery({
 
     await Delivery.createIndexes();
 
-    // IMPEDIR CONTRATAÇÃO DUPLICADA.
+    // IMPEDIR CONTRATAÇÃO DUPLICADA
 
     const existing =
         await Delivery.findOne(filter);
@@ -779,7 +947,7 @@ async function dispatchOrderDelivery({
     }
 
     // =====================================
-    // ACEITAR AUTOMATICAMENTE A DIFERENÇA
+    // DIFERENÇA DE FRETE
     // =====================================
 
     const originalFeeInCents =
@@ -835,8 +1003,6 @@ async function dispatchOrderDelivery({
     const idempotencyKey =
         randomUUID();
 
-    // VALIDAR DADOS ANTES DE CONTRATAR.
-
     const payload =
         buildDeliveryPayload({
             order,
@@ -856,6 +1022,7 @@ async function dispatchOrderDelivery({
 
     try {
         await session.withTransaction(async () => {
+
             alreadyExists = false;
 
             const previous =
@@ -878,7 +1045,7 @@ async function dispatchOrderDelivery({
                 );
             }
 
-            // RESERVAR DIREITO DE CONTRATAR.
+            // RESERVAR DIREITO DE CONTRATAR
 
             const claimedOrder =
                 await Order.findOneAndUpdate(
@@ -910,7 +1077,7 @@ async function dispatchOrderDelivery({
                         }
                     },
                     {
-                        new: true,
+                        returnDocument: "after",
                         session,
                         runValidators: true
                     }
@@ -922,7 +1089,12 @@ async function dispatchOrderDelivery({
                 );
             }
 
-            // REGISTRAR ANTES DE ENVIAR À UBER.
+            const dispatchStartedAt =
+                new Date();
+
+            // =====================================
+            // REGISTRAR ENTREGA ANTES DO ENVIO
+            // =====================================
 
             const created =
                 await Delivery.create(
@@ -947,8 +1119,21 @@ async function dispatchOrderDelivery({
 
                             status: "dispatching",
 
-                            dispatchStartedAt:
-                                new Date()
+                            dispatchStartedAt,
+
+                            history: [
+                                {
+                                    event: "requested",
+
+                                    providerStatus: null,
+
+                                    observedAt:
+                                        dispatchStartedAt,
+
+                                    providerUpdatedAt:
+                                        null
+                                }
+                            ]
                         }
                     ],
                     { session }
@@ -992,6 +1177,7 @@ async function dispatchOrderDelivery({
         });
 
     } catch (error) {
+
         // A entrega pode ter sido criada mesmo
         // que a resposta não tenha chegado.
 

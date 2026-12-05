@@ -12,6 +12,12 @@ const courierSchema = new mongoose.Schema(
             default: null
         },
 
+        photoUrl: {
+            type: String,
+            default: null,
+            maxlength: 4096
+        },
+
         vehicleLicensePlate: {
             type: String,
             default: null
@@ -38,6 +44,43 @@ const courierSchema = new mongoose.Schema(
         },
 
         observedAt: {
+            type: Date,
+            default: null
+        }
+    },
+    {
+        _id: false
+    }
+);
+
+// =====================================
+// HISTÓRICO DA ENTREGA
+// =====================================
+
+const deliveryHistorySchema = new mongoose.Schema(
+    {
+        event: {
+            type: String,
+            enum: [
+                "requested",
+                "status_changed",
+                "courier_near_pickup",
+                "courier_near_dropoff"
+            ],
+            required: true
+        },
+
+        providerStatus: {
+            type: String,
+            default: null
+        },
+
+        observedAt: {
+            type: Date,
+            required: true
+        },
+
+        providerUpdatedAt: {
             type: Date,
             default: null
         }
@@ -141,7 +184,7 @@ const deliverySchema = new mongoose.Schema(
             required: true
         },
 
-        // Situação interna da integração.
+        // SITUAÇÃO INTERNA DA INTEGRAÇÃO
 
         status: {
             type: String,
@@ -153,7 +196,7 @@ const deliverySchema = new mongoose.Schema(
             default: "dispatching"
         },
 
-        // Situação informada pela transportadora.
+        // SITUAÇÃO INFORMADA PELA UBER
 
         providerStatus: {
             type: String,
@@ -180,6 +223,8 @@ const deliverySchema = new mongoose.Schema(
             default: false
         },
 
+        // PREVISÕES
+
         pickupEta: {
             type: Date,
             default: null
@@ -189,6 +234,15 @@ const deliverySchema = new mongoose.Schema(
             type: Date,
             default: null
         },
+
+        // HISTÓRICO PERSISTENTE
+
+        history: {
+            type: [deliveryHistorySchema],
+            default: []
+        },
+
+        // CONTROLE DA INTEGRAÇÃO
 
         dispatchStartedAt: {
             type: Date,
@@ -225,8 +279,6 @@ const deliverySchema = new mongoose.Schema(
 // =====================================
 // ÍNDICES
 // =====================================
-
-// Uma entrega por pedido nesta primeira versão.
 
 deliverySchema.index(
     { order: 1 },

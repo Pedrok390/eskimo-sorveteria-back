@@ -41,6 +41,13 @@ const TERMINAL_DELIVERY_STATUSES = [
     "returned"
 ];
 
+const HISTORY_EVENTS = [
+    "requested",
+    "status_changed",
+    "courier_near_pickup",
+    "courier_near_dropoff"
+];
+
 // =====================================
 // ERROS
 // =====================================
@@ -74,11 +81,17 @@ async function getAuthorizedStore(req) {
     const storeId = process.env.MP_TEST_STORE_ID;
 
     if (!mongoose.isValidObjectId(userId)) {
-        throw orderError("Usuário não autenticado", 401);
+        throw orderError(
+            "Usuário não autenticado",
+            401
+        );
     }
 
     if (!mongoose.isValidObjectId(storeId)) {
-        throw orderError("Loja de teste não configurada", 503);
+        throw orderError(
+            "Loja de teste não configurada",
+            503
+        );
     }
 
     const user = await User.findOne({
@@ -87,7 +100,10 @@ async function getAuthorizedStore(req) {
     });
 
     if (!user) {
-        throw orderError("Usuário sem acesso", 403);
+        throw orderError(
+            "Usuário sem acesso",
+            403
+        );
     }
 
     const store = await Store.findOne({
@@ -96,13 +112,16 @@ async function getAuthorizedStore(req) {
     });
 
     if (!store) {
-        throw orderError("Loja não encontrada ou inativa", 404);
+        throw orderError(
+            "Loja não encontrada ou inativa",
+            404
+        );
     }
 
     const authorized =
         (
             user.role === "owner" &&
-            store.owners.some(
+            (store.owners || []).some(
                 ownerId =>
                     String(ownerId) === String(user._id)
             )
@@ -124,7 +143,10 @@ async function getAuthorizedStore(req) {
 
 function validateOrderId(orderId) {
     if (!mongoose.isValidObjectId(orderId)) {
-        throw orderError("Identificador do pedido inválido", 400);
+        throw orderError(
+            "Identificador do pedido inválido",
+            400
+        );
     }
 }
 
@@ -222,15 +244,21 @@ module.exports.getCustomerOrderHistory =
                     status: order.status,
                     total: order.total,
                     createdAt: order.createdAt,
+
                     paymentSchemaVersion:
                         order.paymentSchemaVersion || 1,
+
                     paymentEnvironment:
                         order.paymentEnvironment || null,
+
                     paymentStatus:
                         order.paymentSchemaVersion === 2
                             ? order.paymentStatus
                             : null,
-                    paidAt: order.paidAt || null,
+
+                    paidAt:
+                        order.paidAt || null,
+
                     deliveryStatus:
                         order.delivery?.status || null
                 }))
@@ -242,6 +270,55 @@ module.exports.getCustomerOrderHistory =
     };
 
 // =====================================
+// VALIDAR FOTO DO ENTREGADOR
+// =====================================
+
+function serializeCourierPhoto(value) {
+    if (
+        typeof value !== "string" ||
+        !value.trim() ||
+        value.length > 4096
+    ) {
+        return null;
+    }
+
+    try {
+        const url = new URL(value);
+
+        const allowedDomains = [
+            "uber.com",
+            "ubereats.com",
+            "uberinternal.com"
+        ];
+
+        const allowedDomain = allowedDomains.some(
+            domain =>
+                url.hostname === domain ||
+                url.hostname.endsWith(`.${domain}`)
+        );
+
+        const allowedCdn =
+            url.hostname ===
+                "d1w2poirtb3as9.cloudfront.net";
+
+        if (
+            url.protocol !== "https:" ||
+            url.username ||
+            url.password ||
+            url.port ||
+            (!allowedDomain && !allowedCdn)
+        ) {
+            return null;
+        }
+
+        return url.href;
+
+    } catch {
+        return null;
+    }
+}
+
+// =====================================
 // SERIALIZAR ENTREGADOR
 // =====================================
 
@@ -249,20 +326,63 @@ function serializeCourier(courier) {
     if (!courier) return null;
 
     return {
-        name: courier.name || null,
+        name:
+            courier.name || null,
+
+        photoUrl:
+            serializeCourierPhoto(courier.photoUrl),
+
         vehicleLicensePlate:
             courier.vehicleLicensePlate || null,
+
         vehicleType:
             courier.vehicleType || null,
+
         vehicleMake:
             courier.vehicleMake || null,
+
         vehicleModel:
             courier.vehicleModel || null,
+
         vehicleColor:
             courier.vehicleColor || null,
+
         observedAt:
             courier.observedAt || null
     };
+}
+
+// =====================================
+// SERIALIZAR HISTÓRICO DA ENTREGA
+// =====================================
+
+function serializeDeliveryHistory(history) {
+    if (!Array.isArray(history)) {
+        return [];
+    }
+
+    return history
+        .filter(item =>
+            item &&
+            HISTORY_EVENTS.includes(item.event) &&
+            item.observedAt &&
+            Number.isFinite(
+                new Date(item.observedAt).getTime()
+            )
+        )
+        .slice(-100)
+        .map(item => ({
+            event: item.event,
+
+            providerStatus:
+                item.providerStatus || null,
+
+            observedAt:
+                item.observedAt,
+
+            providerUpdatedAt:
+                item.providerUpdatedAt || null
+        }));
 }
 
 // =====================================
@@ -281,37 +401,58 @@ function serializeDelivery(delivery) {
         !delivery.providerDeliveryId &&
         delivery.dispatchStartedAt &&
         Date.now() -
-            new Date(delivery.dispatchStartedAt).getTime()
-            > 120000
+            new Date(
+                delivery.dispatchStartedAt
+            ).getTime() > 120000
     );
 
     return {
-        status: delivery.status,
-        provider: delivery.provider,
+        status:
+            delivery.status,
+
+        provider:
+            delivery.provider,
+
         providerStatus:
             delivery.providerStatus || null,
+
         providerDeliveryId:
             delivery.providerDeliveryId || null,
-        packageSize: delivery.packageSize,
+
+        packageSize:
+            delivery.packageSize,
+
         trackingUrl:
             delivery.trackingUrl || null,
+
         courier: terminal
             ? null
             : serializeCourier(delivery.courier),
+
         lastCourier: terminal
             ? serializeCourier(delivery.lastCourier)
             : null,
+
         courierImminent:
             delivery.courierImminent === true,
+
         pickupEta:
             delivery.pickupEta || null,
+
         dropoffEta:
             delivery.dropoffEta || null,
+
+        history:
+            serializeDeliveryHistory(delivery.history),
+
         lastSyncedAt:
             delivery.lastSyncedAt || null,
+
         reviewReason:
             delivery.reviewReason || null,
+
         dispatchStalled,
+
         canSync: Boolean(
             delivery.providerDeliveryId &&
             !terminal
@@ -353,22 +494,40 @@ function requiresReview(order, delivery) {
 // =====================================
 
 function serializeManagementOrder(order, delivery) {
-    const address = order.customer?.address || {};
-    const serializedDelivery = serializeDelivery(delivery);
+    const address =
+        order.customer?.address || {};
+
+    const serializedDelivery =
+        serializeDelivery(delivery);
 
     return {
         _id: String(order._id),
-        status: order.status,
-        paymentStatus: order.paymentStatus,
-        paymentEnvironment: order.paymentEnvironment,
+
+        status:
+            order.status,
+
+        paymentStatus:
+            order.paymentStatus,
+
+        paymentEnvironment:
+            order.paymentEnvironment,
+
         stockReservationStatus:
             order.stockReservation?.status || null,
-        createdAt: order.createdAt,
-        paidAt: order.paidAt || null,
+
+        createdAt:
+            order.createdAt,
+
+        paidAt:
+            order.paidAt || null,
 
         customer: {
-            name: order.customer?.name || "",
-            phone: order.customer?.phone || "",
+            name:
+                order.customer?.name || "",
+
+            phone:
+                order.customer?.phone || "",
+
             address: {
                 street: address.street || "",
                 number: address.number || "",
@@ -381,12 +540,20 @@ function serializeManagementOrder(order, delivery) {
             }
         },
 
-        items: serializeItems(order.items),
+        items:
+            serializeItems(order.items),
 
-        subtotal: order.subtotal,
-        deliveryFee: order.deliveryFee,
-        serviceFee: order.serviceFee?.amount || 0,
-        total: order.total,
+        subtotal:
+            order.subtotal,
+
+        deliveryFee:
+            order.deliveryFee,
+
+        serviceFee:
+            order.serviceFee?.amount || 0,
+
+        total:
+            order.total,
 
         fulfillmentMethod:
             order.fulfillmentMethod || null,
@@ -404,7 +571,8 @@ function serializeManagementOrder(order, delivery) {
                 ? order.delivery.latestQuote.feeInCents / 100
                 : null,
 
-        delivery: serializedDelivery,
+        delivery:
+            serializedDelivery,
 
         needsReview:
             requiresReview(order, serializedDelivery),
@@ -442,10 +610,11 @@ module.exports.getOnlineManagementOrders =
                 "items subtotal deliveryFee serviceFee.amount total " +
                 "fulfillmentMethod delivery";
 
-            // Pedidos ativos e pedidos com pendências.
+            // PEDIDOS ATIVOS E COM PENDÊNCIAS
 
             const activeOrders = await Order.find({
                 ...baseFilter,
+
                 $or: [
                     {
                         status: {
@@ -455,6 +624,7 @@ module.exports.getOnlineManagementOrders =
                                 "out_for_delivery"
                             ]
                         },
+
                         paymentStatus: "paid"
                     },
                     {
@@ -464,12 +634,14 @@ module.exports.getOnlineManagementOrders =
                     },
                     {
                         paymentStatus: "paid",
+
                         status: {
                             $nin: OPERATIONAL_STATUSES
                         }
                     },
                     {
                         paymentStatus: "paid",
+
                         "stockReservation.status": {
                             $ne: "consumed"
                         }
@@ -486,13 +658,17 @@ module.exports.getOnlineManagementOrders =
                 .limit(200)
                 .lean();
 
-            // Histórico de pedidos concluídos.
+            // HISTÓRICO DE PEDIDOS CONCLUÍDOS
 
             const completedOrders = await Order.find({
                 ...baseFilter,
+
                 status: "completed",
+
                 paymentStatus: "paid",
+
                 "stockReservation.status": "consumed",
+
                 "delivery.status": {
                     $nin: REVIEW_DELIVERY_STATUSES
                 }
@@ -514,17 +690,22 @@ module.exports.getOnlineManagementOrders =
                 );
             }
 
-            const orders = [...ordersById.values()];
+            const orders =
+                [...ordersById.values()];
 
-            // Buscar entregas em uma única consulta.
+            // BUSCAR ENTREGAS EM UMA ÚNICA CONSULTA
 
             const deliveries = await Delivery.find({
                 order: {
                     $in: orders.map(order => order._id)
                 },
+
                 store: store._id,
+
                 provider: "uber_direct",
+
                 environment: "test",
+
                 providerAccount:
                     process.env.UBER_TEST_CUSTOMER_ID || ""
             })
@@ -532,7 +713,7 @@ module.exports.getOnlineManagementOrders =
                     "order status provider providerStatus " +
                     "providerDeliveryId packageSize trackingUrl " +
                     "courier lastCourier courierImminent " +
-                    "pickupEta dropoffEta lastSyncedAt " +
+                    "pickupEta dropoffEta history lastSyncedAt " +
                     "reviewReason dispatchStartedAt"
                 )
                 .lean();
@@ -570,15 +751,22 @@ module.exports.getOnlineManagementOrders =
                     _id: String(store._id),
                     name: store.name
                 },
+
                 environment: "test",
+
                 canPrepare:
                     process.env.PAYMENTS_V2_ENABLED === "true",
+
                 canDispatch:
                     deliveryOperationsEnabled(),
+
                 canRecover:
                     user.role === "owner" &&
                     deliveryOperationsEnabled(),
-                orders: operationalOrders,
+
+                orders:
+                    operationalOrders,
+
                 reviewOrders
             });
 
@@ -612,9 +800,13 @@ module.exports.prepareOnlineOrder =
 
             const filter = {
                 ...buildOrderFilter(store._id),
+
                 _id: orderId,
+
                 paymentStatus: "paid",
+
                 "stockReservation.status": "consumed",
+
                 "delivery.status": {
                     $nin: REVIEW_DELIVERY_STATUSES
                 }
@@ -635,7 +827,7 @@ module.exports.prepareOnlineOrder =
                     }
                 },
                 {
-                    new: true,
+                    returnDocument: "after",
                     runValidators: true
                 }
             );
@@ -684,8 +876,8 @@ module.exports.requestOnlineDelivery =
             validateOrderId(orderId);
 
             if (
-                !["small", "medium", "large", "xlarge"]
-                    .includes(packageSize)
+                ["small", "medium", "large", "xlarge"]
+                    .includes(packageSize) === false
             ) {
                 throw orderError(
                     "Selecione um tamanho de embalagem válido",
