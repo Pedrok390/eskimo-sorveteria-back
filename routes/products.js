@@ -1,50 +1,115 @@
+
 const router = require("express").Router();
 
 const auth = require("../middlewares/auth");
 const owner = require("../middlewares/owner");
 const upload = require("../middlewares/upload");
 
+const storeAccess = require(
+    "../middlewares/cash/storeAccess"
+);
+
 const {
-  getProducts,
-  getProductById,
-  createProduct,
-  updateProduct,
-  deleteProduct,
-  updateAvailability
+    getProducts,
+    getProductById,
+    getManagementProducts,
+    createProduct,
+    updateProduct,
+    updateAvailability,
+    deleteProduct
 } = require("../controllers/products");
 
-router.get("/", getProducts);
+// =====================================
+// PERMISSÃO ADMINISTRATIVA
+// =====================================
 
-router.get("/:productId", getProductById);
+function requireStoreOwner(req, res, next) {
+
+    if (req.currentUser?.role !== "owner") {
+
+        return res.status(403).send({
+            message:
+                "Somente proprietários podem gerenciar produtos"
+        });
+    }
+
+    return next();
+}
+
+// =====================================
+// PRODUTOS DA UNIDADE - MANAGEMENT
+// =====================================
+
+router.get(
+    "/management/store/:storeId",
+    auth,
+    storeAccess,
+    getManagementProducts
+);
+
+// =====================================
+// CONSULTAS PÚBLICAS
+// =====================================
+
+router.get(
+    "/",
+    getProducts
+);
+
+router.get(
+    "/:productId",
+    getProductById
+);
+
+// =====================================
+// CADASTRAR PRODUTO
+// =====================================
 
 router.post(
-  "/",
-  auth,
-  owner,
-  upload.single("image"),
-  createProduct
+    "/",
+    auth,
+    owner,
+    upload.single("image"),
+    storeAccess,
+    requireStoreOwner,
+    createProduct
 );
 
-router.patch(
-  "/:productId",
-  auth,
-  owner,
-  upload.single("image"),
-  updateProduct
-);
+// =====================================
+// EDITAR PRODUTO
+// =====================================
 
 router.patch(
-  "/:productId",
-  auth,
-  owner,
-  updateProduct
+    "/:productId",
+    auth,
+    owner,
+    upload.single("image"),
+    storeAccess,
+    requireStoreOwner,
+    updateProduct
 );
+
+// =====================================
+// ALTERAR DISPONIBILIDADE
+// =====================================
+
+router.patch(
+    "/:productId/availability",
+    auth,
+    storeAccess,
+    requireStoreOwner,
+    updateAvailability
+);
+
+// =====================================
+// EXCLUSÃO
+// =====================================
 
 router.delete(
-  "/:productId",
-  auth,
-  owner,
-  deleteProduct
+    "/:productId",
+    auth,
+    owner,
+    deleteProduct
 );
 
 module.exports = router;

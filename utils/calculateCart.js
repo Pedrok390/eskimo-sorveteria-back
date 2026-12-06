@@ -1,1057 +1,678 @@
+
 const StoreProduct = require("../models/storeProducts");
-
 const Promotion = require("../models/promotions");
-
 const Store = require("../models/stores");
+const StoreCategory = require("../models/storeCategories");
 
 const {
     getAvailableStock
 } = require("./stock");
 
-async function calculateCart({
-  storeId,
-  items,
-  channel,
-  discount = null,
-  surcharge = null,
-  deliveryFee = 0
-}) {
+// =====================================
+// ARREDONDAMENTO MONETÁRIO
+// =====================================
 
-  // =====================================
-  // VALIDAÇÕES BÁSICAS
-  // =====================================
+function roundMoney(value) {
+    return Number(Number(value).toFixed(2));
+}
 
-  if (!storeId) {
-    throw new Error(
-      "Loja é obrigatória"
-    );
-  }
+// =====================================
+// PROMOÇÕES DE CAMPANHA
+// =====================================
 
-  if (
-    !Array.isArray(items) ||
-    items.length === 0
-  ) {
-    throw new Error(
-      "Carrinho vazio"
-    );
-  }
+function calculatePromotionPrice(originalPrice, promotion) {
+    if (promotion.discountType === "fixed_price") {
+        if (promotion.promotionalPrice == null) {
+            return originalPrice;
+        }
 
-  if (
-    !["store", "online"].includes(channel)
-  ) {
-    throw new Error(
-      "Canal de venda inválido"
-    );
-  }
+        const price = Number(promotion.promotionalPrice);
 
+        if (!Number.isFinite(price) || price < 0) {
+            return originalPrice;
+        }
 
-  // =====================================
-  // LOJA
-  // =====================================
+        return roundMoney(price);
+    }
 
-  const store =
-    await Store.findById(storeId);
+    if (promotion.discountType === "percentage") {
+        const percentage = Number(promotion.percentage);
 
-  if (
-    !store ||
-    !store.active
-  ) {
-    throw new Error(
-      "Loja não encontrada ou inativa"
-    );
-  }
+        if (
+            promotion.percentage == null ||
+            !Number.isFinite(percentage) ||
+            percentage < 0 ||
+            percentage > 100
+        ) {
+            return originalPrice;
+        }
 
-
-  // =====================================
-  // SEGURANÇA DO CANAL ONLINE
-  // =====================================
-
-  /*
-   * Desconto e acréscimo manual
-   * pertencem exclusivamente ao PDV.
-   */
-
-  if (
-    channel === "online" &&
-    (discount || surcharge)
-  ) {
-    throw new Error(
-      "Pedidos online não permitem desconto ou acréscimo manual"
-    );
-  }
-
-
-  // =====================================
-  // NORMALIZAR ITENS
-  // =====================================
-
-  const normalizedItems =
-    items.map((item) => {
-
-      const quantity =
-        Number(item.quantity);
-
-      if (
-        !item.productId ||
-        !Number.isInteger(quantity) ||
-        quantity <= 0
-      ) {
-        throw new Error(
-          "Item do carrinho inválido"
+        return roundMoney(
+            originalPrice * (1 - percentage / 100)
         );
-      }
+    }
 
-      return {
-        productId:
-          item.productId.toString(),
+    return originalPrice;
+}
 
-        quantity
-      };
-    });
+// =====================================
+// VALIDAR PROMOÇÃO PADRÃO OU PERSONALIZADA
+// =====================================
 
+function validDefaultPromotion(promotion) {
+    if (!promotion) return false;
 
-  // =====================================
-  // AGRUPAR PRODUTOS REPETIDOS
-  // =====================================
+    const price = promotion.promotionalPrice;
+    const quantity = promotion.minimumQuantity;
 
-  /*
-   * Exemplo:
-   *
-   * Produto A = 2
-   * Produto A = 3
-   *
-   * passa a ser:
-   *
-   * Produto A = 5
-   */
-
-  const groupedItems =
-    new Map();
-
-  for (
-    const item
-    of normalizedItems
-  ) {
-
-    const current =
-      groupedItems.get(
-        item.productId
-      ) || 0;
-
-    groupedItems.set(
-      item.productId,
-      current + item.quantity
+    return (
+        typeof price === "number" &&
+        Number.isFinite(price) &&
+        price > 0 &&
+        Number.isSafeInteger(Math.round(price * 100)) &&
+        Math.abs(
+            price * 100 - Math.round(price * 100)
+        ) <= 0.000001 &&
+        Number.isSafeInteger(quantity) &&
+        quantity > 0
     );
-  }
+}
 
+// =====================================
+// CARREGAR PROMOÇÕES PADRÃO DAS CATEGORIAS
+// =====================================
 
-  const finalItems =
-    Array.from(
-      groupedItems.entries()
-    ).map(
-      ([productId, quantity]) => ({
-        productId,
-        quantity
-      })
-    );
+async function getCategoryPromotions(storeId, categoryNames) {
+    if (categoryNames.size === 0) {
+        return new Map();
+    }
 
-
-  const productIds =
-    finalItems.map(
-      (item) =>
-        item.productId
-    );
-
-
-  // =====================================
-  // PRODUTOS DA LOJA
-  // =====================================
-
-  const storeProducts =
-    await StoreProduct.find({
-      store: storeId,
-
-      product: {
-        $in: productIds
-      }
+    const records = await StoreCategory.find({
+        store: storeId
     })
-      .populate("product");
+        .select("category promotion")
+        .populate("category", "name")
+        .lean();
 
+    const result = new Map();
 
-  /*
-   * Se mandamos 3 produtos e só
-   * encontramos 2 StoreProducts,
-   * significa que algum produto não
-   * pertence àquela loja.
-   */
-
-  if (
-    storeProducts.length !==
-    productIds.length
-  ) {
-    throw new Error(
-      "Um ou mais produtos não pertencem a esta loja"
-    );
-  }
-
-
-  // =====================================
-  // MONTAR ITENS
-  // =====================================
-
-  const calculatedItems =
-    finalItems.map(
-      (item) => {
-
-        const storeProduct =
-          storeProducts.find(
-            (sp) =>
-              sp.product._id
-                .toString() ===
-              item.productId
-          );
-
-
-        // -----------------------------
-        // PRODUTO DISPONÍVEL NA LOJA
-        // -----------------------------
+    for (const record of records) {
+        const name = record.category?.name;
 
         if (
-          !storeProduct.available
+            categoryNames.has(name) &&
+            validDefaultPromotion(record.promotion)
         ) {
-          throw new Error(
-            `${storeProduct.product.name} não está disponível`
-          );
+            result.set(name, record.promotion);
         }
-
-
-        // -----------------------------
-        // PRODUTO DISPONÍVEL ONLINE
-        // -----------------------------
-
-        if (
-          channel === "online" &&
-          !storeProduct.availableOnline
-        ) {
-          throw new Error(
-            `${storeProduct.product.name} não está disponível no site`
-          );
-        }
-
-
-        // -----------------------------
-        // ESTOQUE
-        // -----------------------------
-
-        /*
-         * Por enquanto apenas validamos.
-         *
-         * A baixa real será feita posteriormente
-         * pelo sistema de StockMovement.
-         */
-
-        const availableStock =
-            getAvailableStock(storeProduct);
-
-        if (availableStock < item.quantity) {
-
-            throw new Error(
-                `Estoque insuficiente para ` +
-                `${storeProduct.product.name}. ` +
-                `Disponível: ${availableStock}`
-            );
-        }
-
-
-        // -----------------------------
-        // ITEM
-        // -----------------------------
-
-        return {
-          product:
-            storeProduct.product._id,
-          storeProduct:
-            storeProduct._id,
-          name:
-            storeProduct.product.name,
-
-          category:
-            storeProduct.product.category,
-
-          quantity:
-            item.quantity,
-
-          originalUnitPrice:
-            Number(
-              storeProduct.price
-            ),
-
-          unitPrice:
-            Number(
-              storeProduct.price
-            ),
-
-          promotion: null,
-
-          subtotal: 0
-        };
-      }
-    );
-
-
-  // =====================================
-  // PROMOÇÕES VÁLIDAS
-  // =====================================
-
-  const now =
-    new Date();
-
-
-  const promotions =
-    await Promotion.find({
-
-      store: storeId,
-
-      active: true,
-
-      [`channels.${channel}`]:
-        true,
-
-      $and: [
-
-        // Data inicial
-        {
-          $or: [
-            {
-              startsAt: null
-            },
-            {
-              startsAt: {
-                $lte: now
-              }
-            }
-          ]
-        },
-
-        // Data final
-        {
-          $or: [
-            {
-              endsAt: null
-            },
-            {
-              endsAt: {
-                $gte: now
-              }
-            }
-          ]
-        }
-      ]
-    });
-
-
-  // =====================================
-  // CALCULAR MELHOR PROMOÇÃO
-  // =====================================
-
-  /*
-   * Promoções NÃO acumulam.
-   *
-   * Se mais de uma promoção puder ser
-   * aplicada ao produto, usamos aquela
-   * que produzir o menor preço unitário.
-   */
-
-  for (
-    const item
-    of calculatedItems
-  ) {
-
-    const eligiblePromotions = [];
-
-
-    for (
-      const promotion
-      of promotions
-    ) {
-
-      // =================================
-      // PROMOÇÃO POR PRODUTO
-      // =================================
-
-      if (
-        promotion.scope ===
-          "product" &&
-
-        promotion.product &&
-
-        promotion.product
-          .toString() ===
-          item.product.toString() &&
-
-        item.quantity >=
-          promotion.minimumQuantity
-      ) {
-
-        eligiblePromotions.push(
-          promotion
-        );
-      }
-
-
-      // =================================
-      // PROMOÇÃO POR CATEGORIA
-      // =================================
-
-      if (
-        promotion.scope ===
-          "category" &&
-
-        promotion.category ===
-          item.category
-      ) {
-
-        /*
-         * Soma a quantidade de todos
-         * os produtos daquela categoria.
-         */
-
-        const categoryQuantity =
-          calculatedItems
-
-            .filter(
-              (cartItem) =>
-                cartItem.category ===
-                promotion.category
-            )
-
-            .reduce(
-              (
-                total,
-                cartItem
-              ) =>
-                total +
-                cartItem.quantity,
-
-              0
-            );
-
-
-        if (
-          categoryQuantity >=
-          promotion.minimumQuantity
-        ) {
-
-          eligiblePromotions.push(
-            promotion
-          );
-        }
-      }
     }
 
-
-    // =================================
-    // MELHOR PREÇO
-    // =================================
-
-    let bestPrice =
-      item.originalUnitPrice;
-
-    let bestPromotion =
-      null;
-
-
-    for (
-      const promotion
-      of eligiblePromotions
-    ) {
-
-      const promotionalPrice =
-        calculatePromotionPrice(
-          item.originalUnitPrice,
-          promotion
-        );
-
-
-      if (
-        promotionalPrice <
-        bestPrice
-      ) {
-
-        bestPrice =
-          promotionalPrice;
-
-        bestPromotion =
-          promotion;
-      }
-    }
-
-
-    // =================================
-    // PREÇO FINAL DO ITEM
-    // =================================
-
-    item.unitPrice =
-      roundMoney(
-        bestPrice
-      );
-
-
-    // =================================
-    // SNAPSHOT DA PROMOÇÃO
-    // =================================
-
-    if (bestPromotion) {
-
-      item.promotion = {
-
-        promotionId:
-          bestPromotion._id,
-
-        name:
-          bestPromotion.name,
-
-        discountType:
-          bestPromotion.discountType,
-
-        promotionalPrice:
-          bestPromotion
-            .promotionalPrice,
-
-        percentage:
-          bestPromotion.percentage
-      };
-    }
-
-
-    // =================================
-    // SUBTOTAL DO ITEM
-    // =================================
-
-    item.subtotal =
-      roundMoney(
-        item.unitPrice *
-        item.quantity
-      );
-  }
-
-
-  // =====================================
-  // SUBTOTAL ORIGINAL
-  // =====================================
-
-  const originalSubtotal =
-    roundMoney(
-
-      calculatedItems.reduce(
-        (
-          total,
-          item
-        ) =>
-          total +
-          (
-            item.originalUnitPrice *
-            item.quantity
-          ),
-
-        0
-      )
-    );
-
-
-  // =====================================
-  // SUBTOTAL APÓS PROMOÇÕES
-  // =====================================
-
-  const subtotal =
-    roundMoney(
-
-      calculatedItems.reduce(
-        (
-          total,
-          item
-        ) =>
-          total +
-          item.subtotal,
-
-        0
-      )
-    );
-
-
-  // =====================================
-  // DESCONTO DAS PROMOÇÕES
-  // =====================================
-
-  const promotionDiscount =
-    roundMoney(
-      originalSubtotal -
-      subtotal
-    );
-
-
-  // =====================================
-  // AJUSTES MANUAIS DO PDV
-  // =====================================
-
-  let manualDiscount = 0;
-
-  let manualSurcharge = 0;
-
-
-  if (
-    channel === "store"
-  ) {
-
-    manualDiscount =
-      calculateAdjustment(
-        subtotal,
-        discount,
-        "desconto"
-      );
-
-
-    manualSurcharge =
-      calculateAdjustment(
-        subtotal,
-        surcharge,
-        "acréscimo"
-      );
-  }
-
-
-  // =====================================
-  // LIMITE DO DESCONTO
-  // =====================================
-
-  /*
-   * Não permitimos que o desconto
-   * deixe o subtotal negativo.
-   */
-
-  if (
-    manualDiscount >
-    subtotal
-  ) {
-    manualDiscount =
-      subtotal;
-  }
-
-
-  // =====================================
-  // SUBTOTAL AJUSTADO
-  // =====================================
-
-  const adjustedSubtotal =
-    roundMoney(
-
-      subtotal -
-
-      manualDiscount +
-
-      manualSurcharge
-    );
-
-
-  // =====================================
-  // TAXA DE SERVIÇO ONLINE
-  // =====================================
-
-  let serviceFee = 0;
-
-
-  /*
-   * Além do valor calculado, guardamos
-   * como a taxa foi calculada.
-   *
-   * Isso será usado para criar o
-   * snapshot dentro do Order.
-   */
-
-  let serviceFeeDetails = {
-
-    type: "fixed",
-
-    value: 0,
-
-    amount: 0
-  };
-
-
-  if (
-    channel === "online" &&
-
-    store.onlineOrderSettings
-      ?.serviceFee
-      ?.enabled
-  ) {
-
-    const config =
-      store.onlineOrderSettings
-        .serviceFee;
-
-
-    const configValue =
-      Number(
-        config.value
-      );
-
-
-    // -----------------------------
-    // TAXA PERCENTUAL
-    // -----------------------------
-
-    if (
-      config.type ===
-      "percentage"
-    ) {
-
-      serviceFee =
-        roundMoney(
-
-          subtotal *
-
-          (
-            configValue /
-            100
-          )
-        );
-    }
-
-
-    // -----------------------------
-    // TAXA FIXA
-    // -----------------------------
-
-    if (
-      config.type ===
-      "fixed"
-    ) {
-
-      serviceFee =
-        roundMoney(
-          configValue
-        );
-    }
-
-
-    serviceFeeDetails = {
-
-      type:
-        config.type,
-
-      value:
-        configValue,
-
-      amount:
-        serviceFee
-    };
-  }
-
-
-  // =====================================
-  // TAXA DE ENTREGA
-  // =====================================
-
-  let calculatedDeliveryFee =
-    0;
-
-
-  if (
-    channel === "online"
-  ) {
-
-    calculatedDeliveryFee =
-      Number(
-        deliveryFee
-      );
-
-
-    if (
-      !Number.isFinite(
-        calculatedDeliveryFee
-      ) ||
-
-      calculatedDeliveryFee < 0
-    ) {
-
-      throw new Error(
-        "Taxa de entrega inválida"
-      );
-    }
-
-
-    calculatedDeliveryFee =
-      roundMoney(
-        calculatedDeliveryFee
-      );
-  }
-
-
-  // =====================================
-  // TOTAL FINAL
-  // =====================================
-
-  const total =
-    roundMoney(
-
-      adjustedSubtotal +
-
-      serviceFee +
-
-      calculatedDeliveryFee
-    );
-
-
-  // =====================================
-  // RETORNO
-  // =====================================
-
-  return {
-
-    store:
-      storeId,
-
-    channel,
-
-    items:
-      calculatedItems,
-
-    originalSubtotal,
-
-    promotionDiscount,
-
-    subtotal,
-
-    manualDiscount,
-
-    manualSurcharge,
-
-    adjustedSubtotal,
-
-    /*
-     * Mantemos serviceFee como número
-     * por compatibilidade.
-     */
-    serviceFee,
-
-    /*
-     * Snapshot completo da configuração
-     * utilizada no cálculo.
-     */
-    serviceFeeDetails,
-
-    deliveryFee:
-      calculatedDeliveryFee,
-
-    total
-  };
+    return result;
 }
-
-
-// =====================================
-// CALCULAR PREÇO DE UMA PROMOÇÃO
-// =====================================
-
-function calculatePromotionPrice(
-  originalPrice,
-  promotion
-) {
-
-  // =====================================
-  // PREÇO FIXO PROMOCIONAL
-  // =====================================
-
-  if (
-    promotion.discountType ===
-    "fixed_price"
-  ) {
-
-    const promotionalPrice =
-      Number(
-        promotion.promotionalPrice
-      );
-
-
-    if (
-      !Number.isFinite(
-        promotionalPrice
-      ) ||
-
-      promotionalPrice < 0
-    ) {
-
-      return originalPrice;
-    }
-
-
-    return roundMoney(
-      promotionalPrice
-    );
-  }
-
-
-  // =====================================
-  // DESCONTO PERCENTUAL
-  // =====================================
-
-  if (
-    promotion.discountType ===
-    "percentage"
-  ) {
-
-    const percentage =
-      Number(
-        promotion.percentage
-      );
-
-
-    if (
-      !Number.isFinite(
-        percentage
-      ) ||
-
-      percentage < 0 ||
-
-      percentage > 100
-    ) {
-
-      return originalPrice;
-    }
-
-
-    return roundMoney(
-
-      originalPrice *
-
-      (
-        1 -
-        percentage / 100
-      )
-    );
-  }
-
-
-  return originalPrice;
-}
-
 
 // =====================================
 // DESCONTO / ACRÉSCIMO MANUAL
 // =====================================
 
 function calculateAdjustment(
-  subtotal,
-  adjustment,
-  adjustmentName
+    subtotal,
+    adjustment,
+    adjustmentName
 ) {
+    if (!adjustment) return 0;
 
-  if (!adjustment) {
-    return 0;
-  }
-
-
-  const {
-    type,
-    value
-  } = adjustment;
-
-
-  const numericValue =
-    Number(value);
-
-
-  // =====================================
-  // VALIDAR VALOR
-  // =====================================
-
-  if (
-    !Number.isFinite(
-      numericValue
-    ) ||
-
-    numericValue < 0
-  ) {
-
-    throw new Error(
-      `${adjustmentName} inválido`
-    );
-  }
-
-
-  // =====================================
-  // VALIDAR TIPO
-  // =====================================
-
-  if (
-    ![
-      "fixed",
-      "percentage"
-    ].includes(type)
-  ) {
-
-    throw new Error(
-      `Tipo de ${adjustmentName} inválido`
-    );
-  }
-
-
-  // =====================================
-  // PERCENTUAL
-  // =====================================
-
-  if (
-    type ===
-    "percentage"
-  ) {
+    const { type, value } = adjustment;
+    const numericValue = Number(value);
 
     if (
-      numericValue >
-      100
+        !Number.isFinite(numericValue) ||
+        numericValue < 0
     ) {
-
-      throw new Error(
-        `Percentual de ${adjustmentName} inválido`
-      );
+        throw new Error(`${adjustmentName} inválido`);
     }
 
+    if (!["fixed", "percentage"].includes(type)) {
+        throw new Error(
+            `Tipo de ${adjustmentName} inválido`
+        );
+    }
 
-    return roundMoney(
+    if (type === "percentage") {
+        if (numericValue > 100) {
+            throw new Error(
+                `Percentual de ${adjustmentName} inválido`
+            );
+        }
 
-      subtotal *
+        return roundMoney(
+            subtotal * (numericValue / 100)
+        );
+    }
 
-      (
-        numericValue /
-        100
-      )
+    return roundMoney(numericValue);
+}
+
+// =====================================
+// CALCULAR CARRINHO
+// =====================================
+
+async function calculateCart({
+    storeId,
+    items,
+    channel,
+    discount = null,
+    surcharge = null,
+    deliveryFee = 0
+}) {
+
+    // =====================================
+    // VALIDAÇÕES
+    // =====================================
+
+    if (!storeId) {
+        throw new Error("Loja é obrigatória");
+    }
+
+    if (
+        !Array.isArray(items) ||
+        items.length === 0
+    ) {
+        throw new Error("Carrinho vazio");
+    }
+
+    if (!["store", "online"].includes(channel)) {
+        throw new Error("Canal de venda inválido");
+    }
+
+    const store = await Store.findById(storeId);
+
+    if (!store || !store.active) {
+        throw new Error(
+            "Loja não encontrada ou inativa"
+        );
+    }
+
+    if (
+        channel === "online" &&
+        (discount || surcharge)
+    ) {
+        throw new Error(
+            "Pedidos online não permitem desconto " +
+            "ou acréscimo manual"
+        );
+    }
+
+    // =====================================
+    // AGRUPAR PRODUTOS REPETIDOS
+    // =====================================
+
+    const groupedItems = new Map();
+
+    for (const item of items) {
+        const quantity = Number(item?.quantity);
+
+        if (
+            !item?.productId ||
+            !Number.isSafeInteger(quantity) ||
+            quantity <= 0
+        ) {
+            throw new Error("Item do carrinho inválido");
+        }
+
+        const productId = String(item.productId);
+
+        const totalQuantity =
+            (groupedItems.get(productId) || 0) +
+            quantity;
+
+        if (!Number.isSafeInteger(totalQuantity)) {
+            throw new Error("Quantidade inválida");
+        }
+
+        groupedItems.set(productId, totalQuantity);
+    }
+
+    const finalItems = [...groupedItems.entries()]
+        .map(([productId, quantity]) => ({
+            productId,
+            quantity
+        }));
+
+    const productIds = finalItems.map(
+        item => item.productId
     );
-  }
 
+    // =====================================
+    // PRODUTOS DA UNIDADE
+    // =====================================
 
-  // =====================================
-  // VALOR FIXO
-  // =====================================
+    const storeProducts = await StoreProduct.find({
+        store: storeId,
 
-  return roundMoney(
-    numericValue
-  );
+        product: {
+            $in: productIds
+        }
+    }).populate("product");
+
+    if (storeProducts.length !== productIds.length) {
+        throw new Error(
+            "Um ou mais produtos não pertencem a esta loja"
+        );
+    }
+
+    const records = new Map(
+        storeProducts
+            .filter(record => record.product)
+            .map(record => [
+                String(record.product._id),
+                record
+            ])
+    );
+
+    // =====================================
+    // MONTAR ITENS DO CARRINHO
+    // =====================================
+
+    const calculatedItems = finalItems.map(item => {
+        const record = records.get(item.productId);
+
+        if (!record) {
+            throw new Error("Produto não encontrado");
+        }
+
+        const product = record.product;
+
+        if (!record.available) {
+            throw new Error(
+                `${product.name} não está disponível`
+            );
+        }
+
+        if (
+            channel === "online" &&
+            !record.availableOnline
+        ) {
+            throw new Error(
+                `${product.name} não está disponível no site`
+            );
+        }
+
+        const availableStock = getAvailableStock(record);
+
+        if (availableStock < item.quantity) {
+            throw new Error(
+                `Estoque insuficiente para ${product.name}. ` +
+                `Disponível: ${availableStock}`
+            );
+        }
+
+        const price = Number(record.price);
+
+        if (!Number.isFinite(price) || price < 0) {
+            throw new Error(
+                `Preço inválido para ${product.name}`
+            );
+        }
+
+        return {
+            product: product._id,
+            storeProduct: record._id,
+            name: product.name,
+            category: product.category,
+            quantity: item.quantity,
+            originalUnitPrice: price,
+            unitPrice: price,
+            promotion: null,
+            subtotal: 0
+        };
+    });
+
+    // =====================================
+    // QUANTIDADES POR CATEGORIA
+    // =====================================
+
+    const categoryQuantities = new Map();
+    const inheritedQuantities = new Map();
+
+    for (const item of calculatedItems) {
+        const category = item.category;
+
+        categoryQuantities.set(
+            category,
+            (categoryQuantities.get(category) || 0) +
+            item.quantity
+        );
+
+        const record = records.get(
+            String(item.product)
+        );
+
+        // Somente participantes da promoção padrão
+        // contam para o mínimo da categoria.
+
+        if (record.promotionMode === "category") {
+            inheritedQuantities.set(
+                category,
+                (inheritedQuantities.get(category) || 0) +
+                item.quantity
+            );
+        }
+    }
+
+    // =====================================
+    // PROMOÇÕES HERDADAS
+    // =====================================
+
+    const categoryPromotions =
+        await getCategoryPromotions(
+            storeId,
+            new Set(inheritedQuantities.keys())
+        );
+
+    // =====================================
+    // PROMOÇÕES DE CAMPANHA EXISTENTES
+    // =====================================
+
+    const now = new Date();
+
+    const promotions = await Promotion.find({
+        store: storeId,
+        active: true,
+
+        [`channels.${channel}`]: true,
+
+        $and: [
+            {
+                $or: [
+                    { startsAt: null },
+                    { startsAt: { $lte: now } }
+                ]
+            },
+            {
+                $or: [
+                    { endsAt: null },
+                    { endsAt: { $gte: now } }
+                ]
+            }
+        ]
+    });
+
+    // =====================================
+    // ESCOLHER O MELHOR PREÇO
+    // =====================================
+
+    for (const item of calculatedItems) {
+        const record = records.get(
+            String(item.product)
+        );
+
+        let bestPrice = item.originalUnitPrice;
+        let bestPromotion = null;
+
+        function considerPromotion(price, promotion) {
+            if (
+                Number.isFinite(price) &&
+                price >= 0 &&
+                price < bestPrice
+            ) {
+                bestPrice = price;
+                bestPromotion = promotion;
+            }
+        }
+
+        // =================================
+        // PROMOÇÃO PADRÃO DA CATEGORIA
+        // =================================
+
+        if (record.promotionMode === "category") {
+            const config = categoryPromotions.get(
+                item.category
+            );
+
+            const quantity =
+                inheritedQuantities.get(item.category) || 0;
+
+            if (
+                validDefaultPromotion(config) &&
+                quantity >= config.minimumQuantity
+            ) {
+                considerPromotion(
+                    config.promotionalPrice,
+                    {
+                        _id: null,
+                        name: `Promoção da categoria: ${item.category}`,
+                        discountType: "fixed_price",
+                        promotionalPrice: config.promotionalPrice,
+                        percentage: null
+                    }
+                );
+            }
+        }
+
+        // =================================
+        // PROMOÇÃO PERSONALIZADA
+        // =================================
+
+        if (record.promotionMode === "custom") {
+            const config = record.customPromotion;
+
+            if (
+                validDefaultPromotion(config) &&
+                item.quantity >= config.minimumQuantity
+            ) {
+                considerPromotion(
+                    config.promotionalPrice,
+                    {
+                        _id: null,
+                        name: `Promoção individual: ${item.name}`,
+                        discountType: "fixed_price",
+                        promotionalPrice: config.promotionalPrice,
+                        percentage: null
+                    }
+                );
+            }
+        }
+
+        // =================================
+        // PROMOÇÕES DE CAMPANHA
+        // =================================
+
+        for (const promotion of promotions) {
+            const matchesProduct =
+                promotion.scope === "product" &&
+                String(promotion.product) ===
+                    String(item.product) &&
+                item.quantity >= promotion.minimumQuantity;
+
+            const matchesCategory =
+                promotion.scope === "category" &&
+                promotion.category === item.category &&
+                (categoryQuantities.get(item.category) || 0) >=
+                    promotion.minimumQuantity;
+
+            if (!matchesProduct && !matchesCategory) {
+                continue;
+            }
+
+            const price = calculatePromotionPrice(
+                item.originalUnitPrice,
+                promotion
+            );
+
+            considerPromotion(price, promotion);
+        }
+
+        // =================================
+        // SNAPSHOT DO PREÇO E DA PROMOÇÃO
+        // =================================
+
+        item.unitPrice = roundMoney(bestPrice);
+
+        if (bestPromotion) {
+            item.promotion = {
+                promotionId: bestPromotion._id || null,
+
+                name: bestPromotion.name,
+
+                discountType: bestPromotion.discountType,
+
+                promotionalPrice:
+                    bestPromotion.promotionalPrice ?? null,
+
+                percentage:
+                    bestPromotion.percentage ?? null
+            };
+        }
+
+        item.subtotal = roundMoney(
+            item.unitPrice * item.quantity
+        );
+    }
+
+    // =====================================
+    // SUBTOTAIS
+    // =====================================
+
+    const originalSubtotal = roundMoney(
+        calculatedItems.reduce(
+            (total, item) =>
+                total +
+                item.originalUnitPrice * item.quantity,
+            0
+        )
+    );
+
+    const subtotal = roundMoney(
+        calculatedItems.reduce(
+            (total, item) => total + item.subtotal,
+            0
+        )
+    );
+
+    const promotionDiscount = roundMoney(
+        originalSubtotal - subtotal
+    );
+
+    // =====================================
+    // AJUSTES MANUAIS DO PDV
+    // =====================================
+
+    let manualDiscount = 0;
+    let manualSurcharge = 0;
+
+    if (channel === "store") {
+        manualDiscount = calculateAdjustment(
+            subtotal,
+            discount,
+            "desconto"
+        );
+
+        manualSurcharge = calculateAdjustment(
+            subtotal,
+            surcharge,
+            "acréscimo"
+        );
+    }
+
+    manualDiscount = Math.min(
+        manualDiscount,
+        subtotal
+    );
+
+    const adjustedSubtotal = roundMoney(
+        subtotal -
+        manualDiscount +
+        manualSurcharge
+    );
+
+    // =====================================
+    // TAXA DE SERVIÇO ONLINE
+    // =====================================
+
+    let serviceFee = 0;
+
+    let serviceFeeDetails = {
+        type: "fixed",
+        value: 0,
+        amount: 0
+    };
+
+    const config =
+        store.onlineOrderSettings?.serviceFee;
+
+    if (channel === "online" && config?.enabled) {
+        const configValue = Number(config.value);
+
+        if (
+            !Number.isFinite(configValue) ||
+            configValue < 0
+        ) {
+            throw new Error("Taxa de serviço inválida");
+        }
+
+        if (config.type === "percentage") {
+            serviceFee = roundMoney(
+                subtotal * (configValue / 100)
+            );
+        }
+
+        if (config.type === "fixed") {
+            serviceFee = roundMoney(configValue);
+        }
+
+        serviceFeeDetails = {
+            type: config.type,
+            value: configValue,
+            amount: serviceFee
+        };
+    }
+
+    // =====================================
+    // TAXA DE ENTREGA
+    // =====================================
+
+    let calculatedDeliveryFee = 0;
+
+    if (channel === "online") {
+        calculatedDeliveryFee = Number(deliveryFee);
+
+        if (
+            !Number.isFinite(calculatedDeliveryFee) ||
+            calculatedDeliveryFee < 0
+        ) {
+            throw new Error("Taxa de entrega inválida");
+        }
+
+        calculatedDeliveryFee = roundMoney(
+            calculatedDeliveryFee
+        );
+    }
+
+    // =====================================
+    // TOTAL FINAL
+    // =====================================
+
+    const total = roundMoney(
+        adjustedSubtotal +
+        serviceFee +
+        calculatedDeliveryFee
+    );
+
+    return {
+        store: storeId,
+        channel,
+        items: calculatedItems,
+        originalSubtotal,
+        promotionDiscount,
+        subtotal,
+        manualDiscount,
+        manualSurcharge,
+        adjustedSubtotal,
+        serviceFee,
+        serviceFeeDetails,
+        deliveryFee: calculatedDeliveryFee,
+        total
+    };
 }
 
-
-// =====================================
-// ARREDONDAMENTO MONETÁRIO
-// =====================================
-
-function roundMoney(
-  value
-) {
-
-  return Number(
-    Number(value)
-      .toFixed(2)
-  );
-}
-
-
-module.exports =
-  calculateCart;
+module.exports = calculateCart;

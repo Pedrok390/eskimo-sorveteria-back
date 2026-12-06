@@ -1,190 +1,356 @@
+const mongoose = require("mongoose");
+
 const CashRegister = require("../../models/cash/cashRegister");
 const CashRegisterSettings = require("../../models/cash/cashRegisterSettings");
 const CashSession = require("../../models/cash/cashSessions");
+
 const calculateCashCount = require("../../utils/cash/calculateCashCount");
-// Os valores abaixo estão em centavos.
-const BANKNOTES = [5000, 2000, 1000, 500, 200];
-const COINS = [100, 50, 25, 10, 5];
 
-const getOpeningPreview = async (req, res, next) => {
-  try {
-    const { cashRegisterId } = req.params;
+const {
+    BANKNOTES,
+    COINS
+} = calculateCashCount;
 
-    const cashRegister = await CashRegister.findOne({
-      _id: cashRegisterId,
-      active: true
-    });
+let openSessionIndexPromise;
 
-    if (!cashRegister) {
-      return res.status(404).json({
-        message: "Terminal de caixa não encontrado ou inativo"
-      });
+// =====================================
+// GARANTIR ÍNDICE DE SESSÃO ABERTA
+// =====================================
+
+function ensureOpenSessionIndex() {
+    if (!openSessionIndexPromise) {
+        openSessionIndexPromise = CashSession.collection
+            .createIndex(
+                { cashRegister: 1 },
+                {
+                    unique: true,
+                    partialFilterExpression: {
+                        status: "open"
+                    }
+                }
+            )
+            .catch(error => {
+                openSessionIndexPromise = null;
+                throw error;
+            });
     }
 
-    // Depois integraremos a autorização por loja e funcionário.
+    return openSessionIndexPromise;
+}
 
-    const openSession = await CashSession.findOne({
-      cashRegister: cashRegister._id,
-      status: "open"
-    });
+function fail(message, statusCode = 400) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    throw error;
+}
 
-    if (openSession) {
-      return res.status(409).json({
-        message: "Este terminal já possui um caixa aberto"
-      });
+function handleError(error, res, next) {
+    if (error.statusCode) {
+        return res.status(error.statusCode).json({
+            message: error.message
+        });
     }
 
+    if (error.code === 11000) {
+        return res.status(409).json({
+            message: "Este caixa já possui uma sessão aberta"
+        });
+    }
+
+    if (
+        error.name === "CastError" ||
+        error.name === "ValidationError"
+    ) {
+        return res.status(400).json({
+            message: "Dados de abertura inválidos"
+        });
+    }
+
+    return next(error);
+}
+
+// =====================================
+// SERIALIZAR CAIXA E SESSÃO
+// =====================================
+
+function serializeRegister(register) {
+    return {
+        id: String(register._id),
+        name: register.name,
+        code: register.code,
+        store: String(register.store)
+    };
+}
+
+function serializeSession(session) {
+    return {
+        _id: String(session._id),
+        store: String(session.store),
+        cashRegister: String(session.cashRegister),
+        status: session.status,
+        openedAt: session.openedAt,
+
+        openedBy: session.openedBy
+            ? {
+                _id: String(session.openedBy._id),
+                name: session.openedBy.name || "Operador"
+            }
+            : null,
+
+        openingCount: session.openingCount
+    };
+}
+
+// =====================================
+// LOCALIZAR SESSÃO ABERTA
+// =====================================
+
+async function findOpenSession(register) {
+    return CashSession.findOne({
+        store: register.store,
+        cashRegister: register._id,
+        status: "open"
+    })
+        .populate("openedBy", "name")
+        .lean();
+}
+
+// =====================================
+// SUGERIR CONTAGEM INICIAL
+// =====================================
+
+async function buildOpeningPreview(register) {
     const settings = await CashRegisterSettings.findOne({
-      cashRegister: cashRegister._id
-    });
+        cashRegister: register._id
+    }).lean();
 
-    // As configurações atuais guardam valores em reais.
-    // Convertendo para centavos para manter o padrão das sessões.
     const defaultBanknotes = new Map(
-      (settings?.defaultBanknotes || []).map((item) => [
-        Math.round(item.value * 100),
-        item.quantity
-      ])
+        (settings?.defaultBanknotes || []).map(item => [
+            Math.round(item.value * 100),
+            item.quantity
+        ])
     );
 
-    const banknotes = BANKNOTES.map((value) => ({
-      value,
-      quantity: defaultBanknotes.get(value) ?? 0
+    const banknotes = BANKNOTES.map(value => ({
+        value,
+        quantity: defaultBanknotes.get(value) ?? 0
     }));
 
     let previousCoins = new Map();
 
     if (settings?.coinOpeningMode !== "zero") {
-      const lastClosedSession = await CashSession.findOne({
-        cashRegister: cashRegister._id,
-        status: "closed"
-      }).sort({
-        closedAt: -1
-      });
+        const previousSession = await CashSession.findOne({
+            store: register.store,
+            cashRegister: register._id,
+            status: "closed"
+        })
+            .sort({ closedAt: -1 })
+            .lean();
 
-      if (lastClosedSession?.closingCount?.denominations) {
         previousCoins = new Map(
-          lastClosedSession.closingCount.denominations
-            .filter((item) => COINS.includes(item.value))
-            .map((item) => [item.value, item.quantity])
+            (previousSession?.closingCount?.denominations || [])
+                .filter(item => COINS.includes(item.value))
+                .map(item => [
+                    item.value,
+                    item.quantity
+                ])
         );
-      }
     }
 
-    const coins = COINS.map((value) => ({
-      value,
-      quantity: previousCoins.get(value) ?? 0
+    const coins = COINS.map(value => ({
+        value,
+        quantity: previousCoins.get(value) ?? 0
     }));
 
-    return res.status(200).json({
-      cashRegister: {
-        id: cashRegister._id,
-        name: cashRegister.name,
-        store: cashRegister.store
-      },
-      denominations: [...banknotes, ...coins]
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+    const denominations = [
+        ...banknotes,
+        ...coins
+    ];
 
-const openCashSession = async (req, res, next) => {
-  try {
-    const { cashRegisterId, denominations } = req.body;
+    return {
+        denominations,
+        total: calculateCashCount(denominations)
+    };
+}
 
-    // O funcionário deve estar autenticado.
-    if (!req.user?._id) {
-      return res.status(401).json({
-        message: "Funcionário não autenticado"
-      });
+// =====================================
+// CONSULTAR ESTADO DO CAIXA
+// =====================================
+
+async function getRegisterState(req, res, next) {
+    try {
+        const register = req.cashRegister;
+        const openSession = await findOpenSession(register);
+
+        res.set("Cache-Control", "no-store");
+
+        if (openSession) {
+            return res.json({
+                cashRegister: serializeRegister(register),
+                status: "open",
+                cashSession: serializeSession(openSession),
+                openingPreview: null
+            });
+        }
+
+        const preview = await buildOpeningPreview(register);
+
+        return res.json({
+            cashRegister: serializeRegister(register),
+            status: "closed",
+            cashSession: null,
+            openingPreview: preview
+        });
+
+    } catch (error) {
+        return handleError(error, res, next);
     }
+}
 
-    if (!cashRegisterId) {
-      return res.status(400).json({
-        message: "Informe o terminal de caixa"
-      });
+// =====================================
+// CONSULTAR SUGESTÃO DE ABERTURA
+// =====================================
+
+async function getOpeningPreview(req, res, next) {
+    try {
+        const register = req.cashRegister;
+
+        const openSession = await findOpenSession(register);
+
+        if (openSession) {
+            fail("Este caixa já possui uma sessão aberta", 409);
+        }
+
+        const preview = await buildOpeningPreview(register);
+
+        res.set("Cache-Control", "no-store");
+
+        return res.json({
+            cashRegister: serializeRegister(register),
+            ...preview
+        });
+
+    } catch (error) {
+        return handleError(error, res, next);
     }
+}
 
-    // Calcula e valida a contagem enviada.
-    let openingAmount;
+// =====================================
+// ABRIR CAIXA
+// =====================================
+
+async function openCashSession(req, res, next) {
+    let session;
+    let openedSession;
 
     try {
-      openingAmount = calculateCashCount(denominations);
+        const { denominations } = req.body || {};
+
+        let total;
+
+        try {
+            total = calculateCashCount(denominations);
+        } catch (error) {
+            fail(error.message);
+        }
+
+        const normalized = denominations.map(item => ({
+            value: item.value,
+            quantity: item.quantity
+        }));
+
+        await ensureOpenSessionIndex();
+
+        session = await mongoose.startSession();
+
+        await session.withTransaction(async () => {
+
+            // Atualizar o mesmo documento utilizado
+            // pela operação de exclusão de caixa.
+
+            const register = await CashRegister.findOneAndUpdate(
+                {
+                    _id: req.cashRegister._id,
+                    store: req.store._id,
+                    active: true
+                },
+                {
+                    $inc: {
+                        __v: 1
+                    }
+                },
+                {
+                    new: true,
+                    session
+                }
+            );
+
+            if (!register) {
+                fail(
+                    "Este caixa foi excluído ou está indisponível",
+                    409
+                );
+            }
+
+            const existingSession = await CashSession.exists({
+                cashRegister: register._id,
+                status: "open"
+            }).session(session);
+
+            if (existingSession) {
+                fail("Este caixa já possui uma sessão aberta", 409);
+            }
+
+            const cashSession = new CashSession({
+                store: register.store,
+                cashRegister: register._id,
+                status: "open",
+
+                openedBy: req.currentUser._id,
+
+                openedAt: new Date(),
+
+                openingCount: {
+                    denominations: normalized,
+                    total
+                }
+            });
+
+            await cashSession.save({ session });
+
+            openedSession = {
+                _id: String(cashSession._id),
+                store: String(cashSession.store),
+                cashRegister: String(cashSession.cashRegister),
+                status: cashSession.status,
+                openedAt: cashSession.openedAt,
+
+                openedBy: {
+                    _id: String(req.currentUser._id),
+                    name: req.currentUser.name || "Operador"
+                },
+
+                openingCount: cashSession.openingCount
+            };
+        });
+
+        return res.status(201).json({
+            message: "Caixa aberto com sucesso",
+            cashSession: openedSession
+        });
+
     } catch (error) {
-      return res.status(400).json({
-        message: error.message
-      });
+        return handleError(error, res, next);
+
+    } finally {
+        if (session) {
+            await session.endSession();
+        }
     }
-
-    // Busca o terminal e sua loja.
-    const cashRegister = await CashRegister.findOne({
-      _id: cashRegisterId,
-      active: true
-    });
-
-    if (!cashRegister) {
-      return res.status(404).json({
-        message: "Terminal não encontrado ou inativo"
-      });
-    }
-
-    // IMPORTANTE:
-    // Aqui ainda precisamos integrar a verificação de
-    // permissão do funcionário para esta loja.
-    // Não exponha a rota antes dessa integração.
-
-    const existingSession = await CashSession.findOne({
-      cashRegister: cashRegister._id,
-      status: "open"
-    });
-
-    if (existingSession) {
-      return res.status(409).json({
-        message: "Este terminal já possui um caixa aberto"
-      });
-    }
-
-    const cashSession = await CashSession.create({
-      store: cashRegister.store,
-      cashRegister: cashRegister._id,
-
-      status: "open",
-
-      openedBy: req.user._id,
-      openedAt: new Date(),
-
-      openingCount: {
-        denominations,
-        total: openingAmount
-      }
-    });
-
-    return res.status(201).json({
-      message: "Caixa aberto com sucesso",
-      cashSession
-    });
-  } catch (error) {
-    // O índice único do MongoDB protege contra
-    // duas aberturas simultâneas do mesmo terminal.
-    if (error.code === 11000) {
-      return res.status(409).json({
-        message: "Este terminal já possui um caixa aberto"
-      });
-    }
-
-    // ID inválido do terminal.
-    if (error.name === "CastError") {
-      return res.status(400).json({
-        message: "ID do terminal inválido"
-      });
-    }
-
-    next(error);
-  }
-};
+}
 
 module.exports = {
-  getOpeningPreview,
-  openCashSession
+    getRegisterState,
+    getOpeningPreview,
+    openCashSession
 };

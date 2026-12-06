@@ -1,5 +1,6 @@
 
 const router = require("express").Router();
+const mongoose = require("mongoose");
 
 const {
     calculateCart,
@@ -8,18 +9,148 @@ const {
 
 const auth = require("../middlewares/auth");
 
-// Cálculo do PDV: exige login de funcionário
+const storeAccess = require(
+    "../middlewares/cash/storeAccess"
+);
+
+const CashSession = require(
+    "../models/cash/cashSessions"
+);
+
+const CashRegister = require(
+    "../models/cash/cashRegister"
+);
+
+// =====================================
+// VALIDAR CARRINHO DO PDV
+// =====================================
+
+async function validatePdvCart(req, res, next) {
+    try {
+        const body = req.body || {};
+
+        const {
+            cashRegisterId,
+            cashSessionId,
+            items
+        } = body;
+
+        if (
+            !mongoose.isValidObjectId(cashRegisterId) ||
+            !mongoose.isValidObjectId(cashSessionId)
+        ) {
+            return res.status(400).json({
+                message: "Selecione um caixa aberto"
+            });
+        }
+
+        if (
+            !Array.isArray(items) ||
+            items.length === 0 ||
+            items.length > 200
+        ) {
+            return res.status(400).json({
+                message: "Carrinho inválido"
+            });
+        }
+
+        const validItems = items.every(item =>
+            item &&
+            typeof item.productId === "string" &&
+            mongoose.isValidObjectId(item.productId) &&
+            Number.isSafeInteger(item.quantity) &&
+            item.quantity > 0 &&
+            item.quantity <= 10000
+        );
+
+        if (!validItems) {
+            return res.status(400).json({
+                message: "Itens do carrinho inválidos"
+            });
+        }
+
+        const register = await CashRegister.findOne({
+            _id: cashRegisterId,
+            store: req.store._id,
+            active: true
+        }).select("_id");
+
+        if (!register) {
+            return res.status(403).json({
+                message: "Caixa indisponível nesta unidade"
+            });
+        }
+
+        const session = await CashSession.findOne({
+            _id: cashSessionId,
+            store: req.store._id,
+            cashRegister: register._id,
+            status: "open"
+        }).select("_id");
+
+        if (!session) {
+            return res.status(409).json({
+                message: "A sessão de caixa não está mais aberta"
+            });
+        }
+
+        // O servidor determina o canal e os campos
+        // permitidos. Nesta etapa não há ajustes manuais.
+
+        req.body = {
+            storeId: String(req.store._id),
+
+            channel: "store",
+
+            items: items.map(item => ({
+                productId: item.productId,
+                quantity: item.quantity
+            })),
+
+            deliveryFee: 0
+        };
+
+        res.set("Cache-Control", "no-store");
+
+        return next();
+
+    } catch (error) {
+        return next(error);
+    }
+}
+
+// =====================================
+// NOVO PDV
+// =====================================
+
+router.post(
+    "/pdv/calculate",
+    auth,
+    storeAccess,
+    validatePdvCart,
+    calculateCart
+);
+
+// =====================================
+// CÁLCULO LEGADO DO PDV
+// =====================================
+
 router.post(
     "/store/calculate",
     auth,
+    storeAccess,
     (req, res, next) => {
         req.body.channel = "store";
+        req.body.storeId = String(req.store._id);
         next();
     },
     calculateCart
 );
 
-// Simulação pública do carrinho online
+// =====================================
+// CARRINHO ONLINE
+// =====================================
+
 router.post(
     "/online/calculate",
     calculateOnlineCartPreview

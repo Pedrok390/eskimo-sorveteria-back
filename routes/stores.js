@@ -1,42 +1,180 @@
+
 const router = require("express").Router();
 
 const {
-  getStores,
-  getStoreById,
-  createStore,
-  updateOnlineOrderSettings,
-  getPublicPaymentMethods
+
+    getStores,
+
+    getStoreById,
+
+    createStore,
+
+    getCashSettings,
+
+    updateCashSettings,
+
+    updateOnlineOrderSettings,
+
+    getPublicPaymentMethods
+
 } = require("../controllers/stores");
 
 const {
+
     getStoreCatalog
+
 } = require("../controllers/catalog");
-const auth = require("../middlewares/auth");
-const owner = require("../middlewares/owner");
 
-router.get(
-  "/:storeId/catalog",
-  getStoreCatalog
+const auth = require(
+    "../middlewares/auth"
 );
 
-router.get("/", auth, getStores);
+const storeAccess = require(
+    "../middlewares/cash/storeAccess"
+);
+
+// =====================================
+// PERMISSÃO ADMINISTRATIVA
+// =====================================
+
+function requireStoreOwner(
+    req,
+    res,
+    next
+) {
+
+    if (req.currentUser?.role !== "owner") {
+
+        return res.status(403).send({
+
+            message:
+                "Somente proprietários podem " +
+                "alterar configurações da loja"
+
+        });
+    }
+
+    return next();
+}
+
+// =====================================
+// CATÁLOGO PÚBLICO
+// =====================================
 
 router.get(
+
+    "/:storeId/catalog",
+
+    getStoreCatalog
+
+);
+
+// =====================================
+// PAGAMENTOS PÚBLICOS
+// =====================================
+
+router.get(
+
     "/:storeId/payment-methods",
+
     getPublicPaymentMethods
+
 );
+
+// =====================================
+// LISTAR LOJAS AUTORIZADAS
+// =====================================
+
+router.get(
+
+    "/",
+
+    auth,
+
+    getStores
+
+);
+
+// =====================================
+// CADASTRAR LOJA
+// =====================================
+
+router.post(
+
+    "/",
+
+    auth,
+
+    createStore
+
+);
+
+// =====================================
+// CONSULTAR CONFIGURAÇÕES DE CAIXA
+// =====================================
+
+router.get(
+
+    "/:storeId/cash-settings",
+
+    auth,
+
+    storeAccess,
+
+    getCashSettings
+
+);
+
+// =====================================
+// ATUALIZAR CONFIGURAÇÕES DE CAIXA
+// =====================================
 
 router.patch(
-  "/:storeId/online-settings",
-  auth,
-  owner,
-  updateOnlineOrderSettings
+
+    "/:storeId/cash-settings",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    updateCashSettings
+
 );
 
-router.get("/:storeId", auth, getStoreById);
+// =====================================
+// CONFIGURAÇÕES ONLINE
+// =====================================
 
-router.post("/", auth, owner, createStore);
+router.patch(
 
+    "/:storeId/online-settings",
 
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    updateOnlineOrderSettings
+
+);
+
+// =====================================
+// CONSULTAR LOJA
+// =====================================
+
+router.get(
+
+    "/:storeId",
+
+    auth,
+
+    storeAccess,
+
+    getStoreById
+
+);
 
 module.exports = router;
