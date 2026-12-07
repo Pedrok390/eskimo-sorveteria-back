@@ -90,7 +90,7 @@ function normalizePromotion(input) {
         fail("Quantidade mínima inválida");
     }
 
-    // Regra: qualquer campo zerado desativa a promoção.
+    // Qualquer campo zerado desativa a promoção.
 
     if (price === 0 || quantity === 0) {
         return { ...EMPTY_PROMOTION };
@@ -118,6 +118,10 @@ function normalizeSettings(body, creating = false) {
         settings.description = description.trim();
     }
 
+    // =====================================
+    // PRIORIDADE DE EXIBIÇÃO
+    // =====================================
+
     if (creating || body.sortOrder !== undefined) {
         const sortOrder = body.sortOrder ?? 0;
 
@@ -126,7 +130,10 @@ function normalizeSettings(body, creating = false) {
             sortOrder < 0 ||
             sortOrder > 9999
         ) {
-            fail("Ordem de exibição inválida");
+            fail(
+                "Prioridade de exibição inválida. " +
+                "Informe um número inteiro entre 0 e 9999."
+            );
         }
 
         settings.sortOrder = sortOrder;
@@ -179,6 +186,23 @@ function normalizeProductUpdates(input) {
                     : undefined
         };
     });
+}
+
+// =====================================
+// ORDENAÇÃO POR PRIORIDADE
+// =====================================
+
+function compareCategories(a, b) {
+    const priorityA = a.sortOrder ?? 0;
+    const priorityB = b.sortOrder ?? 0;
+
+    // Maior número = maior prioridade.
+    // Em caso de empate, utilizar ordem alfabética.
+
+    return (
+        priorityB - priorityA ||
+        a.name.localeCompare(b.name, "pt-BR")
+    );
 }
 
 // =====================================
@@ -261,6 +285,9 @@ async function getGroupedProducts(storeId, session) {
                 }
         });
     }
+
+    // Produtos da mesma categoria permanecem
+    // organizados alfabeticamente.
 
     for (const products of grouped.values()) {
         products.sort((a, b) =>
@@ -475,11 +502,10 @@ module.exports.getCategories = async (req, res, next) => {
             );
         }
 
+        // Ordenar da maior para a menor prioridade.
+
         const result = [...categories.values()]
-            .sort((a, b) =>
-                a.sortOrder - b.sortOrder ||
-                a.name.localeCompare(b.name, "pt-BR")
-            );
+            .sort(compareCategories);
 
         res.set("Cache-Control", "no-store");
 

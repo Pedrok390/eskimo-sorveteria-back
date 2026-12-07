@@ -1,29 +1,30 @@
-
 const router = require("express").Router();
 
+const mongoose = require("mongoose");
+
 const {
-
     getStores,
-
     getStoreById,
-
     createStore,
-
     getCashSettings,
-
     updateCashSettings,
-
     updateOnlineOrderSettings,
-
     getPublicPaymentMethods
-
 } = require("../controllers/stores");
 
 const {
-
     getStoreCatalog
-
 } = require("../controllers/catalog");
+
+const {
+    getFiscalSettings,
+    updateFiscalSettings
+} = require("../controllers/fiscalSettings");
+
+const {
+    getFiscalCertificate,
+    saveFiscalCertificate
+} = require("../controllers/fiscalCertificates");
 
 const auth = require(
     "../middlewares/auth"
@@ -37,20 +38,33 @@ const storeAccess = require(
 // PERMISSÃO ADMINISTRATIVA
 // =====================================
 
-function requireStoreOwner(
-    req,
-    res,
-    next
-) {
-
+function requireStoreOwner(req, res, next) {
     if (req.currentUser?.role !== "owner") {
-
-        return res.status(403).send({
-
+        return res.status(403).json({
             message:
                 "Somente proprietários podem " +
-                "alterar configurações da loja"
+                "gerenciar configurações da loja"
+        });
+    }
 
+    return next();
+}
+
+// =====================================
+// PROTEGER AMBIENTE FISCAL DE TESTES
+// =====================================
+
+function requireFiscalTestEnvironment(req, res, next) {
+    res.set("Cache-Control", "no-store");
+
+    if (
+        process.env.FISCAL_CERTIFICATE_TEST_ENABLED !== "true" ||
+        mongoose.connection.name !== "eskimo_approval_test"
+    ) {
+        return res.status(503).json({
+            message:
+                "Gerenciamento de certificados " +
+                "indisponível neste ambiente."
         });
     }
 
@@ -62,11 +76,9 @@ function requireStoreOwner(
 // =====================================
 
 router.get(
-
     "/:storeId/catalog",
 
     getStoreCatalog
-
 );
 
 // =====================================
@@ -74,11 +86,9 @@ router.get(
 // =====================================
 
 router.get(
-
     "/:storeId/payment-methods",
 
     getPublicPaymentMethods
-
 );
 
 // =====================================
@@ -86,13 +96,11 @@ router.get(
 // =====================================
 
 router.get(
-
     "/",
 
     auth,
 
     getStores
-
 );
 
 // =====================================
@@ -100,13 +108,11 @@ router.get(
 // =====================================
 
 router.post(
-
     "/",
 
     auth,
 
     createStore
-
 );
 
 // =====================================
@@ -114,7 +120,6 @@ router.post(
 // =====================================
 
 router.get(
-
     "/:storeId/cash-settings",
 
     auth,
@@ -122,7 +127,6 @@ router.get(
     storeAccess,
 
     getCashSettings
-
 );
 
 // =====================================
@@ -130,7 +134,6 @@ router.get(
 // =====================================
 
 router.patch(
-
     "/:storeId/cash-settings",
 
     auth,
@@ -140,7 +143,6 @@ router.patch(
     requireStoreOwner,
 
     updateCashSettings
-
 );
 
 // =====================================
@@ -148,7 +150,6 @@ router.patch(
 // =====================================
 
 router.patch(
-
     "/:storeId/online-settings",
 
     auth,
@@ -158,7 +159,74 @@ router.patch(
     requireStoreOwner,
 
     updateOnlineOrderSettings
+);
 
+// =====================================
+// CONSULTAR CONFIGURAÇÕES FISCAIS
+// =====================================
+
+router.get(
+    "/:storeId/fiscal-settings",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    getFiscalSettings
+);
+
+// =====================================
+// ATUALIZAR CONFIGURAÇÕES FISCAIS
+// =====================================
+
+router.patch(
+    "/:storeId/fiscal-settings",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    updateFiscalSettings
+);
+
+// =====================================
+// CONSULTAR CERTIFICADO DIGITAL
+// =====================================
+
+router.get(
+    "/:storeId/fiscal-certificate",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    requireFiscalTestEnvironment,
+
+    getFiscalCertificate
+);
+
+// =====================================
+// CADASTRAR OU SUBSTITUIR CERTIFICADO
+// =====================================
+
+router.put(
+    "/:storeId/fiscal-certificate",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    requireFiscalTestEnvironment,
+
+    saveFiscalCertificate
 );
 
 // =====================================
@@ -166,7 +234,6 @@ router.patch(
 // =====================================
 
 router.get(
-
     "/:storeId",
 
     auth,
@@ -174,7 +241,6 @@ router.get(
     storeAccess,
 
     getStoreById
-
 );
 
 module.exports = router;

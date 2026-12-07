@@ -18,6 +18,11 @@ const calculateCart = require("../utils/calculateCart");
 const moveStock = require("../utils/moveStock");
 
 const {
+    normalizeCpf,
+    isValidCpf
+} = require("../utils/validateCpf");
+
+const {
     resolvePaymentTerminal
 } = require("../services/payments/terminalService");
 
@@ -56,7 +61,9 @@ function fail(message, statusCode = 400) {
 }
 
 function validId(value) {
-    return /^[a-f0-9]{24}$/i.test(String(value || ""));
+    return /^[a-f0-9]{24}$/i.test(
+        String(value || "")
+    );
 }
 
 function validRequestId(value) {
@@ -108,6 +115,38 @@ async function ensureIndexes() {
 }
 
 // =====================================
+// NORMALIZAR CPF NA NOTA
+// =====================================
+
+function normalizeFiscalCpf(value, saleType) {
+    // Clientes não identificados continuam
+    // utilizando o fluxo de venda existente.
+
+    if (
+        value === undefined ||
+        value === null ||
+        value === ""
+    ) {
+        return null;
+    }
+
+    if (saleType !== "fiscal") {
+        fail(
+            "O CPF na nota é permitido somente " +
+            "na modalidade de venda fiscal."
+        );
+    }
+
+    const cpf = normalizeCpf(value);
+
+    if (!isValidCpf(cpf)) {
+        fail("CPF do consumidor inválido");
+    }
+
+    return cpf;
+}
+
+// =====================================
 // NORMALIZAR PRODUTOS
 // =====================================
 
@@ -134,7 +173,8 @@ function normalizeItems(items) {
             fail("Produto ou quantidade inválida");
         }
 
-        const productId = item.productId.toLowerCase();
+        const productId =
+            item.productId.toLowerCase();
 
         const quantity =
             (grouped.get(productId) || 0) +
@@ -219,8 +259,14 @@ function normalizePayments(payments, expectedTotalInCents) {
                 fail("Dinheiro não utiliza maquininha");
             }
 
-            if (changeInCents > 0 && amountInCents !== remaining) {
-                fail("O troco só é permitido ao quitar o saldo restante");
+            if (
+                changeInCents > 0 &&
+                amountInCents !== remaining
+            ) {
+                fail(
+                    "O troco só é permitido ao quitar " +
+                    "o saldo restante"
+                );
             }
 
         } else if (
@@ -301,7 +347,8 @@ function normalizeSale(body) {
         cashRegisterId,
         cashSessionId,
         saleType,
-        expectedTotalInCents
+        expectedTotalInCents,
+        fiscalCpf
     } = body || {};
 
     if (!validRequestId(requestId)) {
@@ -323,12 +370,19 @@ function normalizeSale(body) {
         fail("Total da venda inválido");
     }
 
-    return {
+    const cpf = normalizeFiscalCpf(
+        fiscalCpf,
+        saleType
+    );
+
+    const normalizedSale = {
         requestId: requestId.toLowerCase(),
 
-        cashRegisterId: String(cashRegisterId).toLowerCase(),
+        cashRegisterId:
+            String(cashRegisterId).toLowerCase(),
 
-        cashSessionId: String(cashSessionId).toLowerCase(),
+        cashSessionId:
+            String(cashSessionId).toLowerCase(),
 
         saleType,
 
@@ -341,7 +395,22 @@ function normalizeSale(body) {
             expectedTotalInCents
         )
     };
+
+    // Acrescentar o CPF somente quando informado.
+    // Preserva os hashes das vendas anteriores
+    // e inclui a identificação na proteção
+    // contra duplicidade das novas vendas.
+
+    if (cpf) {
+        normalizedSale.fiscalCpf = cpf;
+    }
+
+    return normalizedSale;
 }
+
+// =====================================
+// IDENTIFICADOR DA OPERAÇÃO
+// =====================================
 
 function hashSale(sale) {
     return createHash("sha256")
@@ -419,7 +488,8 @@ function serializeSale(sale, replayed = false) {
         cashNetInCents:
             sale.cashNetInCents,
 
-        fiscalRequested: sale.saleType === "fiscal",
+        fiscalRequested:
+            sale.saleType === "fiscal",
 
         createdAt: sale.createdAt,
 
@@ -428,7 +498,7 @@ function serializeSale(sale, replayed = false) {
 }
 
 // =====================================
-// VALIDAR REUTILIZAÇÃO DO IDENTIFICADOR
+// VALIDAR IDENTIFICADOR EXISTENTE
 // =====================================
 
 function verifyExistingSale(existing, hash, employeeId) {
@@ -458,7 +528,8 @@ function validateCalculation(calculation, sale) {
 
     if (totalInCents !== sale.expectedTotalInCents) {
         fail(
-            "O valor da venda foi alterado. Confira novamente os pagamentos.",
+            "O valor da venda foi alterado. " +
+            "Confira novamente os pagamentos.",
             409
         );
     }
@@ -503,7 +574,8 @@ function validateCalculation(calculation, sale) {
 
         subtotal += itemSubtotal;
 
-        originalSubtotal += originalPrice * item.quantity;
+        originalSubtotal +=
+            originalPrice * item.quantity;
 
         if (
             !validAmount(subtotal) ||
@@ -532,14 +604,16 @@ function validateCalculation(calculation, sale) {
 
 async function createPdvSale(req, res, next) {
     try {
-        // Proteção adicional contra testes acidentais
-        // no banco principal da sorveteria.
+        // Proteção do ambiente principal.
 
         if (
             process.env.PDV_TEST_ENABLED !== "true" ||
             mongoose.connection.name !== "eskimo_approval_test"
         ) {
-            fail("Registro de vendas PDV indisponível neste ambiente", 503);
+            fail(
+                "Registro de vendas PDV indisponível neste ambiente",
+                503
+            );
         }
 
         const sale = normalizeSale(req.body);
@@ -552,10 +626,10 @@ async function createPdvSale(req, res, next) {
 
         await ensureIndexes();
 
-        // Permite que calculateCart utilize a sessão
-        // automaticamente em suas consultas Mongoose.
-
-        mongoose.set("transactionAsyncLocalStorage", true);
+        mongoose.set(
+            "transactionAsyncLocalStorage",
+            true
+        );
 
         let result;
 
@@ -591,22 +665,22 @@ async function createPdvSale(req, res, next) {
                     }
 
                     // =====================================
-                    // VALIDAR TERMINAL DE CAIXA
+                    // VALIDAR CAIXA
                     // =====================================
 
-                    const register = await CashRegister.findOne({
-                        _id: sale.cashRegisterId,
-                        store: storeId,
-                        active: true
-                    }).session(session);
+                    const register =
+                        await CashRegister.findOne({
+                            _id: sale.cashRegisterId,
+                            store: storeId,
+                            active: true
+                        }).session(session);
 
                     if (!register) {
                         fail("Caixa indisponível", 409);
                     }
 
-                    // Atualizar a sessão dentro da transação.
-                    // Uma operação de fechamento deverá
-                    // concorrer pelo mesmo documento.
+                    // Bloquear operações concorrentes
+                    // de fechamento na mesma sessão.
 
                     const cashSession =
                         await CashSession.findOneAndUpdate(
@@ -616,11 +690,13 @@ async function createPdvSale(req, res, next) {
                                 cashRegister: register._id,
                                 status: "open"
                             },
+
                             {
                                 $inc: {
                                     __v: 1
                                 }
                             },
+
                             {
                                 new: true,
                                 session,
@@ -629,7 +705,10 @@ async function createPdvSale(req, res, next) {
                         );
 
                     if (!cashSession) {
-                        fail("A sessão de caixa não está aberta", 409);
+                        fail(
+                            "A sessão de caixa não está aberta",
+                            409
+                        );
                     }
 
                     // =====================================
@@ -674,25 +753,26 @@ async function createPdvSale(req, res, next) {
                     const validatedPayments = [];
 
                     for (const payment of sale.payments) {
+                        const terminal =
+                            await resolvePaymentTerminal({
+                                terminalId: payment.terminalId,
+                                storeId,
+                                method: payment.method,
+                                provider: "manual",
+                                session
+                            });
 
-                        const terminal = await resolvePaymentTerminal({
-                            terminalId: payment.terminalId,
-                            storeId,
-                            method: payment.method,
-                            provider: "manual",
-                            session
-                        });
+                        const feeSnapshot =
+                            calculateTerminalFee({
+                                terminal,
+                                method: payment.method,
 
-                        const feeSnapshot = calculateTerminalFee({
-                            terminal,
-                            method: payment.method,
+                                installments:
+                                    payment.installments,
 
-                            installments:
-                                payment.installments,
-
-                            amountInCents:
-                                payment.amountInCents
-                        });
+                                amountInCents:
+                                    payment.amountInCents
+                            });
 
                         validatedPayments.push({
                             ...payment,
@@ -715,6 +795,9 @@ async function createPdvSale(req, res, next) {
                                 channel: "store",
 
                                 employee: employeeId,
+
+                                // CPF na nota não cria
+                                // um cadastro de cliente.
 
                                 customer: {
                                     identified: false
@@ -741,9 +824,19 @@ async function createPdvSale(req, res, next) {
 
                                 fulfillmentMethod: "in_store",
 
+                                // =====================================
+                                // IDENTIFICAÇÃO FISCAL
+                                // =====================================
+
                                 fiscalDocument: {
                                     requested:
                                         sale.saleType === "fiscal",
+
+                                    includeCpf:
+                                        Boolean(sale.fiscalCpf),
+
+                                    cpf:
+                                        sale.fiscalCpf || null,
 
                                     issued: false
                                 },
@@ -766,6 +859,7 @@ async function createPdvSale(req, res, next) {
                                 status: "completed"
                             }
                         ],
+
                         { session }
                     );
 
@@ -786,7 +880,8 @@ async function createPdvSale(req, res, next) {
                         index < validatedPayments.length;
                         index++
                     ) {
-                        const payment = validatedPayments[index];
+                        const payment =
+                            validatedPayments[index];
 
                         const paymentId =
                             new mongoose.Types.ObjectId();
@@ -897,7 +992,8 @@ async function createPdvSale(req, res, next) {
                         }
                     }
 
-                    // Operações sequenciais na mesma transação.
+                    // Operações sequenciais dentro
+                    // da mesma transação.
 
                     await Payment.insertMany(
                         paymentDocuments,
@@ -914,7 +1010,6 @@ async function createPdvSale(req, res, next) {
                     // =====================================
 
                     for (const item of calculation.items) {
-
                         await moveStock({
                             storeProductId:
                                 item.storeProduct,
@@ -937,7 +1032,7 @@ async function createPdvSale(req, res, next) {
                     }
 
                     // =====================================
-                    // VINCULAR VENDA À SESSÃO DE CAIXA
+                    // VINCULAR VENDA À SESSÃO
                     // =====================================
 
                     const [record] = await PdvSale.create(
@@ -979,12 +1074,14 @@ async function createPdvSale(req, res, next) {
                                 status: "completed"
                             }
                         ],
+
                         { session }
                     );
 
                     return serializeSale(record);
 
                 },
+
                 {
                     readPreference: "primary",
 
@@ -1000,12 +1097,14 @@ async function createPdvSale(req, res, next) {
 
         } catch (error) {
 
-            // Se duas tentativas concorrentes utilizarem
-            // o mesmo requestId, somente uma poderá gravar.
+            // Recuperar resultado de tentativas
+            // concorrentes ou commits indefinidos.
 
             if (
                 error.code === 11000 ||
-                error.hasErrorLabel?.("UnknownTransactionCommitResult")
+                error.hasErrorLabel?.(
+                    "UnknownTransactionCommitResult"
+                )
             ) {
                 const existing = await PdvSale.findOne({
                     store: storeId,
@@ -1018,6 +1117,7 @@ async function createPdvSale(req, res, next) {
                         requestHash,
                         employeeId
                     );
+
                 } else {
                     throw error;
                 }
@@ -1032,7 +1132,8 @@ async function createPdvSale(req, res, next) {
         return res
             .status(result.replayed ? 200 : 201)
             .json({
-                message: "Venda registrada com sucesso no ambiente de testes",
+                message:
+                    "Venda registrada com sucesso no ambiente de testes",
 
                 sale: result
             });
@@ -1044,6 +1145,9 @@ async function createPdvSale(req, res, next) {
                 message: error.message
             });
         }
+
+        // Não registrar dados pessoais
+        // ou o conteúdo da requisição nos logs.
 
         console.error(
             "[PDV] Falha ao registrar venda:",
@@ -1069,7 +1173,10 @@ async function getPdvSaleByRequestId(req, res, next) {
             process.env.PDV_TEST_ENABLED !== "true" ||
             mongoose.connection.name !== "eskimo_approval_test"
         ) {
-            fail("Registro de vendas PDV indisponível neste ambiente", 503);
+            fail(
+                "Registro de vendas PDV indisponível neste ambiente",
+                503
+            );
         }
 
         const { requestId } = req.params;
@@ -1108,10 +1215,15 @@ async function getPdvSaleByRequestId(req, res, next) {
         }
 
         return res.status(503).json({
-            message: "Não foi possível consultar o resultado da venda"
+            message:
+                "Não foi possível consultar o resultado da venda"
         });
     }
 }
+
+// =====================================
+// EXPORTAR CONTROLLERS
+// =====================================
 
 module.exports = {
     createPdvSale,

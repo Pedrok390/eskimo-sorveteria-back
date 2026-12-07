@@ -6,6 +6,18 @@ const cors = require("cors");
 require("dotenv").config();
 
 // =====================================
+// MIDDLEWARES E SERVIÇOS
+// =====================================
+
+const installPerformanceMonitor = require(
+    "./middlewares/performanceMonitor"
+);
+
+const attachManagementRealtime = require(
+    "./realtime/managementRealtime"
+);
+
+// =====================================
 // ROTAS
 // =====================================
 
@@ -50,13 +62,21 @@ const checkoutV2Router = require(
     "./routes/checkoutV2"
 );
 
-const app = express();
+const pdvSalesRouter = require(
+    "./routes/pdvSales"
+);
 
-require("./middlewares/performanceMonitor")(app);
+// =====================================
+// INICIALIZAR EXPRESS
+// =====================================
+
+const app = express();
 
 // =====================================
 // MIDDLEWARES
 // =====================================
+
+installPerformanceMonitor(app);
 
 app.use(
     cors({
@@ -123,6 +143,8 @@ app.use("/webhooks/mercadopago", mercadoPagoWebhookRouter);
 app.use("/payment-terminals", paymentTerminalsRouter);
 app.use("/checkout/v2", checkoutV2Router);
 
+app.use("/pdv/sales", pdvSalesRouter);
+
 // =====================================
 // ROTA NÃO ENCONTRADA
 // =====================================
@@ -159,5 +181,8 @@ const httpServer = app.listen(PORT, () => {
     );
 });
 
+// =====================================
+// COMUNICAÇÃO EM TEMPO REAL
+// =====================================
 
-require("./realtime/managementRealtime")(httpServer);
+attachManagementRealtime(httpServer);
