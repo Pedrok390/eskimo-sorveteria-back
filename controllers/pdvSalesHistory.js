@@ -7,14 +7,16 @@ const PdvSale = require("../models/cash/pdvSales");
 const CashRegister = require("../models/cash/cashRegister");
 const User = require("../models/users");
 
+const PdvSaleCancellation = require(
+    "../models/cash/pdvSaleCancellations"
+);
+
 // =====================================
 // CONFIGURAÇÕES
 // =====================================
 
 const TIME_ZONE = "America/Sao_Paulo";
-
 const PAGE_SIZE = 50;
-
 const MAX_PAGE_SIZE = 100;
 
 const dateFormatter = new Intl.DateTimeFormat(
@@ -120,6 +122,13 @@ function toCents(value) {
         : null;
 }
 
+function validCents(value) {
+    return Number.isSafeInteger(value) &&
+        value >= 0
+        ? value
+        : null;
+}
+
 function readInteger(value, fallback, max) {
     if (value === undefined) {
         return fallback;
@@ -182,15 +191,12 @@ function validateDate(value) {
     return date;
 }
 
-// Localizar o início do dia no fuso da loja.
-// Não depende do fuso configurado no servidor.
-
 function localDayStart(day) {
     const reference = new Date(
         `${day}T00:00:00.000Z`
     ).getTime();
 
-    const dayInMs = 24 * 60 * 60 * 1000;
+    const dayInMs = 86400000;
 
     let low = reference - dayInMs;
     let high = reference + dayInMs;
@@ -231,13 +237,10 @@ function getDateRange(value) {
 }
 
 // =====================================
-// IDENTIFICAR VENDAS REAIS
+// IDENTIFICAR VENDAS REGISTRADAS
 // =====================================
 
 function saleConditions(range = null) {
-    // Vendas V2 utilizam o momento em
-    // que o pagamento foi registrado.
-
     const modern = {
         paymentSchemaVersion: 2,
 
@@ -250,10 +253,6 @@ function saleConditions(range = null) {
                 $type: "date"
             }
     };
-
-    // Compatibilidade com vendas antigas.
-    // Quando não existe paidAt, createdAt
-    // serve como referência aproximada.
 
     const legacy = {
         paymentSchemaVersion: {
@@ -491,7 +490,7 @@ function serializePayments(order, related) {
         });
     }
 
-    // Pagamentos registrados no modelo antigo.
+    // Compatibilidade com pagamentos antigos.
 
     return (order.payments || []).map(payment => ({
         paymentId:
@@ -510,23 +509,203 @@ function serializePayments(order, related) {
         changeInCents:
             toCents(payment.change),
 
-        // O modelo antigo não informa
-        // o valor exato de estornos parciais.
-
         refundedInCents: null,
 
         status: payment.status,
 
         approvedAt: null,
-
         terminalName: null,
-
         terminalOperator: null,
-
         installments: null,
-
         processingMode: null
     }));
+}
+
+// =====================================
+// CONSULTAR CANCELAMENTO
+// =====================================
+
+async function loadCancellation(
+    order,
+    related,
+    storeId
+) {
+    const sale = related.sales.get(
+        String(order._id)
+    );
+
+    if (
+        order.status !== "cancelled" ||
+        !sale
+    ) {
+        return null;
+    }
+
+    const record =
+        await PdvSaleCancellation.findOne({
+            store: storeId,
+
+            order: order._id,
+
+            pdvSale: sale._id,
+
+            cashRegister: sale.cashRegister,
+
+            cashSession: sale.cashSession
+        })
+            .select(
+                "schemaVersion cancelledBy reason " +
+                "environment refundMethod refundInCents " +
+                "cashRefundInCents electronicRefundInCents " +
+                "refunds returnedItems refundConfirmed " +
+                "stockReturnConfirmed createdAt"
+            )
+            .lean();
+
+    if (!record) {
+        return null;
+    }
+
+    // Consultar somente o nome do responsável.
+    // Não retornar email, senha ou dados pessoais.
+
+    const operator = record.cancelledBy
+        ? await User.findById(record.cancelledBy)
+            .select("name")
+            .lean()
+        : null;
+
+    const schemaVersion =
+        record.schemaVersion ?? 1;
+
+    const refundInCents =
+        validCents(record.refundInCents);
+
+    // O formato anterior registrava
+    // exclusivamente devoluções em dinheiro.
+
+    const legacyCash =
+        schemaVersion === 1 &&
+        record.refundMethod === "cash";
+
+    const cashRefundInCents =
+        validCents(record.cashRefundInCents) ??
+        (
+            legacyCash
+                ? refundInCents
+                : null
+        );
+
+    const electronicRefundInCents =
+        validCents(record.electronicRefundInCents) ??
+        (
+            legacyCash
+                ? 0
+                : null
+        );
+
+    const returnedItems =
+        Array.isArray(record.returnedItems)
+            ? record.returnedItems.map(item => ({
+                productId: String(item.product),
+
+                storeProductId:
+                    String(item.storeProduct),
+
+                quantity: item.quantity
+            }))
+            : [];
+
+    const refunds =
+        Array.isArray(record.refunds)
+            ? record.refunds.map(refund => ({
+                paymentId:
+                    String(refund.payment),
+
+                method:
+                    refund.method,
+
+                amountInCents:
+                    validCents(refund.amountInCents),
+
+                processingMode:
+                    refund.processingMode,
+
+                terminalId:
+                    refund.terminal
+                        ? String(refund.terminal)
+                        : null,
+
+                terminalName:
+                    refund.terminalSnapshot?.name ||
+                    null,
+
+                terminalOperator:
+                    refund.terminalSnapshot?.operator ||
+                    null,
+
+                installments:
+                    refund.installments ?? null,
+
+                confirmed:
+                    refund.confirmed === true,
+
+                confirmedAt:
+                    refund.confirmedAt || null
+            }))
+            : null;
+
+    return {
+        cancellationId:
+            String(record._id),
+
+        schemaVersion,
+
+        cancelledAt:
+            record.createdAt || null,
+
+        cancelledBy: record.cancelledBy
+            ? {
+                _id: String(record.cancelledBy),
+
+                name: operator?.name || null
+            }
+            : null,
+
+        reason:
+            record.reason || null,
+
+        environment:
+            record.environment,
+
+        refundMethod:
+            record.refundMethod,
+
+        refundInCents,
+
+        cashRefundInCents,
+
+        electronicRefundInCents,
+
+        refunds,
+
+        returnedItems,
+
+        returnedQuantity:
+            Array.isArray(record.returnedItems)
+                ? returnedItems.reduce(
+                    (total, item) =>
+                        total + item.quantity,
+                    0
+                )
+                : null,
+
+        refundConfirmed:
+            record.refundConfirmed === true,
+
+        stockReturnConfirmed:
+            record.stockReturnConfirmed === true
+    };
 }
 
 // =====================================
@@ -571,14 +750,10 @@ function serializeSale(order, related) {
     const legacy =
         order.paymentSchemaVersion !== 2;
 
-    const totalInCents = toCents(
-        order.total
-    );
+    const totalInCents =
+        toCents(order.total);
 
     return {
-        // Identificador principal do histórico.
-        // Funciona tanto para PDV quanto online.
-
         orderId: String(order._id),
 
         pdvSaleId:
@@ -624,7 +799,9 @@ function serializeSale(order, related) {
         cashRegister: sale
             ? {
                 _id: String(sale.cashRegister),
+
                 name: register?.name || null,
+
                 code: register?.code || null
             }
             : null,
@@ -637,6 +814,7 @@ function serializeSale(order, related) {
         employee: employeeId
             ? {
                 _id: String(employeeId),
+
                 name: employee?.name || null
             }
             : null,
@@ -659,9 +837,6 @@ function serializeSale(order, related) {
                 null
         },
 
-        // Nenhuma emissão ou cancelamento
-        // é realizado neste controller.
-
         actions: {
             canViewDetails: true,
 
@@ -678,7 +853,11 @@ function serializeSale(order, related) {
 // SERIALIZAR DETALHES DA VENDA
 // =====================================
 
-function serializeDetails(order, related) {
+function serializeDetails(
+    order,
+    related,
+    cancellation = null
+) {
     const summary = serializeSale(
         order,
         related
@@ -761,7 +940,13 @@ function serializeDetails(order, related) {
 
             cashNetInCents:
                 sale?.cashNetInCents ?? null
-        }
+        },
+
+        // Dados exclusivos dos detalhes.
+        // Evita consultar a auditoria de todas
+        // as vendas a cada carregamento da lista.
+
+        cancellation
     };
 }
 
@@ -863,7 +1048,8 @@ async function getSalesHistory(req, res) {
             }
         ]);
 
-        const orders = result?.records || [];
+        const orders =
+            result?.records || [];
 
         const total =
             result?.count?.[0]?.total || 0;
@@ -876,6 +1062,7 @@ async function getSalesHistory(req, res) {
         return res.json({
             store: {
                 _id: String(req.store._id),
+
                 name: req.store.name
             },
 
@@ -885,12 +1072,15 @@ async function getSalesHistory(req, res) {
 
             interval: {
                 start: range.start,
+
                 endExclusive: range.end
             },
 
             pagination: {
                 page,
+
                 limit,
+
                 total,
 
                 totalPages:
@@ -943,10 +1133,18 @@ async function getSaleHistoryDetails(req, res) {
             req.store._id
         );
 
+        const cancellation =
+            await loadCancellation(
+                order,
+                related,
+                req.store._id
+            );
+
         return res.json({
             sale: serializeDetails(
                 order,
-                related
+                related,
+                cancellation
             )
         });
 

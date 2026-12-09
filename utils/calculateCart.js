@@ -17,16 +17,61 @@ function roundMoney(value) {
 }
 
 // =====================================
+// CUSTO HISTÓRICO DO PRODUTO
+// =====================================
+
+// Converter o custo cadastrado em reais
+// para centavos inteiros.
+//
+// Por compatibilidade com os produtos
+// existentes:
+//
+// null = custo desconhecido.
+// 0    = custo ainda não cadastrado.
+//
+// Não considerar produtos sem custo
+// cadastrado como produtos gratuitos.
+
+function getUnitCostInCents(record) {
+    const cost = record.costPrice;
+
+    if (
+        typeof cost !== "number" ||
+        !Number.isFinite(cost) ||
+        cost <= 0
+    ) {
+        return null;
+    }
+
+    const cents = Math.round(cost * 100);
+
+    if (
+        !Number.isSafeInteger(cents) ||
+        cents <= 0 ||
+        Math.abs(cost * 100 - cents) > 0.000001
+    ) {
+        return null;
+    }
+
+    return cents;
+}
+
+// =====================================
 // PROMOÇÕES DE CAMPANHA
 // =====================================
 
-function calculatePromotionPrice(originalPrice, promotion) {
+function calculatePromotionPrice(
+    originalPrice,
+    promotion
+) {
     if (promotion.discountType === "fixed_price") {
         if (promotion.promotionalPrice == null) {
             return originalPrice;
         }
 
-        const price = Number(promotion.promotionalPrice);
+        const price = Number(
+            promotion.promotionalPrice
+        );
 
         if (!Number.isFinite(price) || price < 0) {
             return originalPrice;
@@ -36,7 +81,9 @@ function calculatePromotionPrice(originalPrice, promotion) {
     }
 
     if (promotion.discountType === "percentage") {
-        const percentage = Number(promotion.percentage);
+        const percentage = Number(
+            promotion.percentage
+        );
 
         if (
             promotion.percentage == null ||
@@ -69,7 +116,9 @@ function validDefaultPromotion(promotion) {
         typeof price === "number" &&
         Number.isFinite(price) &&
         price > 0 &&
-        Number.isSafeInteger(Math.round(price * 100)) &&
+        Number.isSafeInteger(
+            Math.round(price * 100)
+        ) &&
         Math.abs(
             price * 100 - Math.round(price * 100)
         ) <= 0.000001 &&
@@ -82,7 +131,10 @@ function validDefaultPromotion(promotion) {
 // CARREGAR PROMOÇÕES PADRÃO DAS CATEGORIAS
 // =====================================
 
-async function getCategoryPromotions(storeId, categoryNames) {
+async function getCategoryPromotions(
+    storeId,
+    categoryNames
+) {
     if (categoryNames.size === 0) {
         return new Map();
     }
@@ -121,14 +173,20 @@ function calculateAdjustment(
 ) {
     if (!adjustment) return 0;
 
-    const { type, value } = adjustment;
+    const {
+        type,
+        value
+    } = adjustment;
+
     const numericValue = Number(value);
 
     if (
         !Number.isFinite(numericValue) ||
         numericValue < 0
     ) {
-        throw new Error(`${adjustmentName} inválido`);
+        throw new Error(
+            `${adjustmentName} inválido`
+        );
     }
 
     if (!["fixed", "percentage"].includes(type)) {
@@ -153,17 +211,27 @@ function calculateAdjustment(
 }
 
 // =====================================
-// CALCULAR CARRINHO
+// CALCULAR CARRINHO — IMPLEMENTAÇÃO INTERNA
 // =====================================
 
-async function calculateCart({
-    storeId,
-    items,
-    channel,
-    discount = null,
-    surcharge = null,
-    deliveryFee = 0
-}) {
+// includeCostSnapshot é controlado
+// exclusivamente pelas funções internas
+// deste módulo.
+//
+// Não receber essa configuração através
+// do corpo de uma requisição pública.
+
+async function calculateCartInternal(
+    {
+        storeId,
+        items,
+        channel,
+        discount = null,
+        surcharge = null,
+        deliveryFee = 0
+    },
+    includeCostSnapshot = false
+) {
 
     // =====================================
     // VALIDAÇÕES
@@ -216,7 +284,9 @@ async function calculateCart({
             !Number.isSafeInteger(quantity) ||
             quantity <= 0
         ) {
-            throw new Error("Item do carrinho inválido");
+            throw new Error(
+                "Item do carrinho inválido"
+            );
         }
 
         const productId = String(item.productId);
@@ -229,14 +299,18 @@ async function calculateCart({
             throw new Error("Quantidade inválida");
         }
 
-        groupedItems.set(productId, totalQuantity);
+        groupedItems.set(
+            productId,
+            totalQuantity
+        );
     }
 
-    const finalItems = [...groupedItems.entries()]
-        .map(([productId, quantity]) => ({
-            productId,
-            quantity
-        }));
+    const finalItems = [
+        ...groupedItems.entries()
+    ].map(([productId, quantity]) => ({
+        productId,
+        quantity
+    }));
 
     const productIds = finalItems.map(
         item => item.productId
@@ -274,10 +348,14 @@ async function calculateCart({
     // =====================================
 
     const calculatedItems = finalItems.map(item => {
-        const record = records.get(item.productId);
+        const record = records.get(
+            item.productId
+        );
 
         if (!record) {
-            throw new Error("Produto não encontrado");
+            throw new Error(
+                "Produto não encontrado"
+            );
         }
 
         const product = record.product;
@@ -297,7 +375,8 @@ async function calculateCart({
             );
         }
 
-        const availableStock = getAvailableStock(record);
+        const availableStock =
+            getAvailableStock(record);
 
         if (availableStock < item.quantity) {
             throw new Error(
@@ -314,7 +393,7 @@ async function calculateCart({
             );
         }
 
-        return {
+        const calculatedItem = {
             product: product._id,
             storeProduct: record._id,
             name: product.name,
@@ -325,6 +404,25 @@ async function calculateCart({
             promotion: null,
             subtotal: 0
         };
+
+        // =====================================
+        // SNAPSHOT DO CUSTO
+        // =====================================
+
+        // Incluir o custo somente quando o
+        // cálculo for destinado à criação
+        // interna de um pedido.
+        //
+        // O custo vem do StoreProduct
+        // localizado pelo backend, nunca
+        // dos valores enviados pelo cliente.
+
+        if (includeCostSnapshot) {
+            calculatedItem.unitCostInCents =
+                getUnitCostInCents(record);
+        }
+
+        return calculatedItem;
     });
 
     // =====================================
@@ -339,6 +437,7 @@ async function calculateCart({
 
         categoryQuantities.set(
             category,
+
             (categoryQuantities.get(category) || 0) +
             item.quantity
         );
@@ -353,6 +452,7 @@ async function calculateCart({
         if (record.promotionMode === "category") {
             inheritedQuantities.set(
                 category,
+
                 (inheritedQuantities.get(category) || 0) +
                 item.quantity
             );
@@ -388,6 +488,7 @@ async function calculateCart({
                     { startsAt: { $lte: now } }
                 ]
             },
+
             {
                 $or: [
                     { endsAt: null },
@@ -440,9 +541,15 @@ async function calculateCart({
                     config.promotionalPrice,
                     {
                         _id: null,
-                        name: `Promoção da categoria: ${item.category}`,
+
+                        name:
+                            `Promoção da categoria: ${item.category}`,
+
                         discountType: "fixed_price",
-                        promotionalPrice: config.promotionalPrice,
+
+                        promotionalPrice:
+                            config.promotionalPrice,
+
                         percentage: null
                     }
                 );
@@ -464,9 +571,15 @@ async function calculateCart({
                     config.promotionalPrice,
                     {
                         _id: null,
-                        name: `Promoção individual: ${item.name}`,
+
+                        name:
+                            `Promoção individual: ${item.name}`,
+
                         discountType: "fixed_price",
-                        promotionalPrice: config.promotionalPrice,
+
+                        promotionalPrice:
+                            config.promotionalPrice,
+
                         percentage: null
                     }
                 );
@@ -480,15 +593,20 @@ async function calculateCart({
         for (const promotion of promotions) {
             const matchesProduct =
                 promotion.scope === "product" &&
+
                 String(promotion.product) ===
                     String(item.product) &&
+
                 item.quantity >= promotion.minimumQuantity;
 
             const matchesCategory =
                 promotion.scope === "category" &&
+
                 promotion.category === item.category &&
-                (categoryQuantities.get(item.category) || 0) >=
-                    promotion.minimumQuantity;
+
+                (
+                    categoryQuantities.get(item.category) || 0
+                ) >= promotion.minimumQuantity;
 
             if (!matchesProduct && !matchesCategory) {
                 continue;
@@ -499,7 +617,10 @@ async function calculateCart({
                 promotion
             );
 
-            considerPromotion(price, promotion);
+            considerPromotion(
+                price,
+                promotion
+            );
         }
 
         // =================================
@@ -510,11 +631,14 @@ async function calculateCart({
 
         if (bestPromotion) {
             item.promotion = {
-                promotionId: bestPromotion._id || null,
+                promotionId:
+                    bestPromotion._id || null,
 
-                name: bestPromotion.name,
+                name:
+                    bestPromotion.name,
 
-                discountType: bestPromotion.discountType,
+                discountType:
+                    bestPromotion.discountType,
 
                 promotionalPrice:
                     bestPromotion.promotionalPrice ?? null,
@@ -544,7 +668,8 @@ async function calculateCart({
 
     const subtotal = roundMoney(
         calculatedItems.reduce(
-            (total, item) => total + item.subtotal,
+            (total, item) =>
+                total + item.subtotal,
             0
         )
     );
@@ -607,7 +732,9 @@ async function calculateCart({
             !Number.isFinite(configValue) ||
             configValue < 0
         ) {
-            throw new Error("Taxa de serviço inválida");
+            throw new Error(
+                "Taxa de serviço inválida"
+            );
         }
 
         if (config.type === "percentage") {
@@ -617,7 +744,9 @@ async function calculateCart({
         }
 
         if (config.type === "fixed") {
-            serviceFee = roundMoney(configValue);
+            serviceFee = roundMoney(
+                configValue
+            );
         }
 
         serviceFeeDetails = {
@@ -634,13 +763,17 @@ async function calculateCart({
     let calculatedDeliveryFee = 0;
 
     if (channel === "online") {
-        calculatedDeliveryFee = Number(deliveryFee);
+        calculatedDeliveryFee = Number(
+            deliveryFee
+        );
 
         if (
             !Number.isFinite(calculatedDeliveryFee) ||
             calculatedDeliveryFee < 0
         ) {
-            throw new Error("Taxa de entrega inválida");
+            throw new Error(
+                "Taxa de entrega inválida"
+            );
         }
 
         calculatedDeliveryFee = roundMoney(
@@ -674,5 +807,47 @@ async function calculateCart({
         total
     };
 }
+
+// =====================================
+// CALCULAR CARRINHO — CONSULTA NORMAL
+// =====================================
+
+// Preservar a compatibilidade com todos
+// os controllers que já utilizam este
+// módulo.
+//
+// Nenhum custo é incluído no retorno.
+
+async function calculateCart(options) {
+    return calculateCartInternal(
+        options,
+        false
+    );
+}
+
+// =====================================
+// CALCULAR CARRINHO — REGISTRO INTERNO
+// =====================================
+
+// Utilizar exclusivamente nos controllers
+// responsáveis por registrar os pedidos.
+//
+// O custo histórico será incluído nos
+// itens e posteriormente armazenado
+// no model Order.
+//
+// Não retornar o resultado interno
+// diretamente em respostas públicas.
+
+calculateCart.forOrder = async function (options) {
+    return calculateCartInternal(
+        options,
+        true
+    );
+};
+
+// =====================================
+// EXPORTAR
+// =====================================
 
 module.exports = calculateCart;

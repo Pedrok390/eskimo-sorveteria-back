@@ -1,7 +1,12 @@
+
 const mongoose = require("mongoose");
 
 const orderSchema = new mongoose.Schema(
   {
+    // =====================================
+    // UNIDADE E CANAL DE VENDA
+    // =====================================
+
     store: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Store",
@@ -14,72 +19,84 @@ const orderSchema = new mongoose.Schema(
       enum: ["store", "online"],
       required: true
     },
+
     checkout: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Checkout",
       default: null
-  },
+    },
 
-  paymentSchemaVersion: {
+    // =====================================
+    // ESTRUTURA FINANCEIRA
+    // =====================================
+
+    paymentSchemaVersion: {
       type: Number,
       enum: [1, 2],
       default: 1
-  },
-  paymentRevision: {
+    },
+
+    paymentRevision: {
       type: Number,
       default: 0,
       min: 0,
       validate: Number.isSafeInteger
-  },
+    },
 
-  paymentEnvironment: {
+    paymentEnvironment: {
       type: String,
       enum: ["test", "production"],
       default: null
-  },
-  paymentStatus: {
+    },
+
+    paymentStatus: {
       type: String,
       enum: [
-          "unpaid",
-          "partially_paid",
-          "paid",
-          "partially_refunded",
-          "refunded",
-          "needs_review"
+        "unpaid",
+        "partially_paid",
+        "paid",
+        "partially_refunded",
+        "refunded",
+        "needs_review"
       ]
-  },
+    },
 
-  paidAt: {
+    paidAt: {
       type: Date,
       default: null
-  },
-  stockReservation: {
+    },
+
+    // =====================================
+    // RESERVA DE ESTOQUE
+    // =====================================
+
+    stockReservation: {
       status: {
-          type: String,
-          enum: [
-              "none",
-              "reserved",
-              "consumed",
-              "released"
-          ],
-          default: "none"
+        type: String,
+        enum: [
+          "none",
+          "reserved",
+          "consumed",
+          "released"
+        ],
+        default: "none"
       },
 
       reservedAt: {
-          type: Date,
-          default: null
+        type: Date,
+        default: null
       },
 
       consumedAt: {
-          type: Date,
-          default: null
+        type: Date,
+        default: null
       },
 
       releasedAt: {
-          type: Date,
-          default: null
+        type: Date,
+        default: null
       }
-  },
+    },
 
     // =====================================
     // CLIENTE
@@ -98,11 +115,13 @@ const orderSchema = new mongoose.Schema(
      * futuramente, o pedido antigo continua
      * mostrando os dados usados naquela compra.
      */
+
     customer: {
       /*
-      * false = consumidor não identificado
-      * true  = cliente identificado
-      */
+       * false = consumidor não identificado
+       * true  = cliente identificado
+       */
+
       identified: {
         type: Boolean,
         default: false
@@ -158,10 +177,11 @@ const orderSchema = new mongoose.Schema(
           type: String,
           default: ""
         },
+
         reference: {
           type: String,
           default: ""
-      },
+        }
       }
     },
 
@@ -176,11 +196,13 @@ const orderSchema = new mongoose.Schema(
           ref: "Product",
           required: true
         },
+
         storeProduct: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "StoreProduct",
           default: null
         },
+
         name: {
           type: String,
           required: true
@@ -201,6 +223,7 @@ const orderSchema = new mongoose.Schema(
          * Preço normal daquele produto
          * naquela loja no momento da venda.
          */
+
         originalUnitPrice: {
           type: Number,
           required: true,
@@ -211,10 +234,55 @@ const orderSchema = new mongoose.Schema(
          * Preço realmente utilizado após
          * promoção automática.
          */
+
         unitPrice: {
           type: Number,
           required: true,
           min: 0
+        },
+
+        // =====================================
+        // CUSTO HISTÓRICO DO PRODUTO
+        // =====================================
+
+        /*
+         * Custo unitário registrado pelo backend.
+         *
+         * Armazenado em centavos para evitar
+         * imprecisões de ponto flutuante nos
+         * cálculos financeiros.
+         *
+         * null = custo não informado.
+         * 0    = custo zero explicitamente cadastrado.
+         *
+         * Alterações posteriores no StoreProduct
+         * não devem modificar este valor.
+         *
+         * Utilizado exclusivamente para análises
+         * gerenciais e relatórios financeiros.
+         */
+
+        unitCostInCents: {
+          type: Number,
+          default: null,
+          min: 0,
+          select: false,
+
+          validate: {
+            validator(value) {
+              return (
+                value === null ||
+                value === undefined ||
+                (
+                  Number.isSafeInteger(value) &&
+                  value >= 0
+                )
+              );
+            },
+
+            message:
+              "O custo unitário deve ser informado em centavos inteiros."
+          }
         },
 
         subtotal: {
@@ -223,7 +291,10 @@ const orderSchema = new mongoose.Schema(
           min: 0
         },
 
-        // Snapshot da promoção aplicada
+        // =====================================
+        // SNAPSHOT DA PROMOÇÃO APLICADA
+        // =====================================
+
         promotion: {
           promotionId: {
             type: mongoose.Schema.Types.ObjectId,
@@ -279,6 +350,7 @@ const orderSchema = new mongoose.Schema(
      * Subtotal depois das promoções
      * automáticas.
      */
+
     subtotal: {
       type: Number,
       required: true,
@@ -344,6 +416,7 @@ const orderSchema = new mongoose.Schema(
      * - desconto manual
      * + acréscimo manual
      */
+
     adjustedSubtotal: {
       type: Number,
       required: true,
@@ -377,11 +450,13 @@ const orderSchema = new mongoose.Schema(
     // =====================================
     // ENTREGA
     // =====================================
+
     fulfillmentMethod: {
       type: String,
       enum: ["delivery", "pickup", "in_store"],
       default: null
     },
+
     deliveryFee: {
       type: Number,
       default: 0,
@@ -408,38 +483,39 @@ const orderSchema = new mongoose.Schema(
         type: String,
         default: null
       },
+
       quoteExpiresAt: {
         type: Date,
         default: null
       },
+
       latestQuote: {
+        quoteId: {
+          type: String,
+          default: null
+        },
 
-          quoteId: {
-              type: String,
-              default: null
-          },
+        feeInCents: {
+          type: Number,
+          default: null,
+          min: 0
+        },
 
-          feeInCents: {
-              type: Number,
-              default: null,
-              min: 0
-          },
+        expiresAt: {
+          type: Date,
+          default: null
+        },
 
-          expiresAt: {
-              type: Date,
-              default: null
-          },
-
-          quotedAt: {
-              type: Date,
-              default: null
-          }
+        quotedAt: {
+          type: Date,
+          default: null
+        }
       },
 
-reviewReason: {
-    type: String,
-    default: null
-},
+      reviewReason: {
+        type: String,
+        default: null
+      }
     },
 
     // =====================================
@@ -480,6 +556,7 @@ reviewReason: {
          * Utilizado principalmente para
          * pagamento em dinheiro.
          */
+
         receivedAmount: {
           type: Number,
           default: null
@@ -543,7 +620,7 @@ reviewReason: {
         type: String,
         default: null
       }
-  },
+    },
 
     // =====================================
     // FUNCIONÁRIO
@@ -577,11 +654,11 @@ reviewReason: {
       default: ""
     }
   },
+
   {
     timestamps: true
   }
 );
-
 
 // =====================================
 // ÍNDICES
@@ -591,10 +668,11 @@ orderSchema.index({
   store: 1,
   createdAt: -1
 });
+
 orderSchema.index({
-    store: 1,
-    "stockReservation.status": 1,
-    "stockReservation.reservedAt": 1
+  store: 1,
+  "stockReservation.status": 1,
+  "stockReservation.reservedAt": 1
 });
 
 orderSchema.index({
@@ -613,20 +691,26 @@ orderSchema.index({
   status: 1,
   createdAt: -1
 });
-orderSchema.index(
-    {
-        checkout: 1
-    },
-    {
-        unique: true,
 
-        partialFilterExpression: {
-            checkout: {
-                $type: "objectId"
-            }
-        }
+orderSchema.index(
+  {
+    checkout: 1
+  },
+
+  {
+    unique: true,
+
+    partialFilterExpression: {
+      checkout: {
+        $type: "objectId"
+      }
     }
+  }
 );
+
+// =====================================
+// EXPORTAR MODEL
+// =====================================
 
 module.exports = mongoose.model(
   "Order",

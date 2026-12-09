@@ -27,12 +27,16 @@ const {
     cancelPdvSale
 } = require("../controllers/pdvSaleCancellations");
 
+const {
+    getSalesSummary,
+    getSalesReport
+} = require("../controllers/pdvSalesSummary");
+
 // =====================================
 // PROTEGER AMBIENTE DE TESTES
 // =====================================
 
 function requireTestEnvironment(req, res, next) {
-
     if (
         process.env.PDV_TEST_ENABLED !== "true" ||
         mongoose.connection.name !==
@@ -52,7 +56,6 @@ function requireTestEnvironment(req, res, next) {
 // =====================================
 
 function requireOperator(req, res, next) {
-
     if (
         !["owner", "employee"].includes(
             req.currentUser?.role
@@ -61,6 +64,21 @@ function requireOperator(req, res, next) {
         return res.status(403).json({
             message:
                 "Usuário sem permissão para cancelar vendas."
+        });
+    }
+
+    return next();
+}
+
+// =====================================
+// PERMISSÕES GERENCIAIS
+// =====================================
+
+function requireOwner(req, res, next) {
+    if (req.currentUser?.role !== "owner") {
+        return res.status(403).json({
+            message:
+                "Usuário sem permissão para acessar relatórios gerenciais."
         });
     }
 
@@ -97,6 +115,49 @@ router.get(
     storeAccess,
 
     getSalesHistory
+);
+
+// =====================================
+// INDICADORES FINANCEIROS DIÁRIOS
+// =====================================
+
+router.get(
+    "/store/:storeId/summary",
+
+    requireTestEnvironment,
+
+    auth,
+
+    storeAccess,
+
+    getSalesSummary
+);
+
+// =====================================
+// RELATÓRIO GERENCIAL
+// =====================================
+
+// Acesso exclusivo do proprietário.
+//
+// Permite relatórios anuais,
+// períodos personalizados,
+// agrupamento mensal e diário.
+//
+// O controller também verifica o vínculo
+// atual do proprietário com a unidade.
+
+router.get(
+    "/store/:storeId/report",
+
+    requireTestEnvironment,
+
+    auth,
+
+    storeAccess,
+
+    requireOwner,
+
+    getSalesReport
 );
 
 // =====================================
@@ -153,6 +214,9 @@ router.get(
 // RECUPERAR RESULTADO DE VENDA
 // =====================================
 
+// Manter esta rota depois das rotas
+// específicas para evitar conflitos.
+
 router.get(
     "/store/:storeId/:requestId",
 
@@ -164,5 +228,9 @@ router.get(
 
     getPdvSaleByRequestId
 );
+
+// =====================================
+// EXPORTAR ROTAS
+// =====================================
 
 module.exports = router;

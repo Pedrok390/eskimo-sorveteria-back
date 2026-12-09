@@ -181,7 +181,9 @@ function normalizeItems(items) {
             item.quantity;
 
         if (quantity > MAX_QUANTITY) {
-            fail("Quantidade máxima por produto excedida");
+            fail(
+                "Quantidade máxima por produto excedida"
+            );
         }
 
         grouped.set(productId, quantity);
@@ -201,7 +203,10 @@ function normalizeItems(items) {
 // NORMALIZAR PAGAMENTOS
 // =====================================
 
-function normalizePayments(payments, expectedTotalInCents) {
+function normalizePayments(
+    payments,
+    expectedTotalInCents
+) {
     if (
         !Array.isArray(payments) ||
         !payments.length ||
@@ -215,12 +220,17 @@ function normalizePayments(payments, expectedTotalInCents) {
     let remaining = expectedTotalInCents;
 
     for (const payment of payments) {
-        if (!payment || !METHODS.includes(payment.method)) {
+        if (
+            !payment ||
+            !METHODS.includes(payment.method)
+        ) {
             fail("Forma de pagamento inválida");
         }
 
         if (payment.processingMode !== "manual") {
-            fail("Somente pagamentos manuais são permitidos");
+            fail(
+                "Somente pagamentos manuais são permitidos"
+            );
         }
 
         const {
@@ -237,12 +247,16 @@ function normalizePayments(payments, expectedTotalInCents) {
             !validAmount(receivedInCents, 1) ||
             !validAmount(changeInCents) ||
             amountInCents > remaining ||
-            receivedInCents - changeInCents !== amountInCents
+            receivedInCents - changeInCents !==
+                amountInCents
         ) {
-            fail("Valores de pagamento inconsistentes");
+            fail(
+                "Valores de pagamento inconsistentes"
+            );
         }
 
-        const terminalId = payment.terminalId ?? null;
+        const terminalId =
+            payment.terminalId ?? null;
 
         if (
             terminalId !== null &&
@@ -273,11 +287,17 @@ function normalizePayments(payments, expectedTotalInCents) {
             changeInCents !== 0 ||
             receivedInCents !== amountInCents
         ) {
-            fail("Troco permitido somente em dinheiro");
+            fail(
+                "Troco permitido somente em dinheiro"
+            );
         }
 
         if (method === "pix") {
-            if (!["direct", "terminal"].includes(pixSource)) {
+            if (
+                !["direct", "terminal"].includes(
+                    pixSource
+                )
+            ) {
                 fail("Origem do Pix inválida");
             }
 
@@ -285,7 +305,9 @@ function normalizePayments(payments, expectedTotalInCents) {
                 (pixSource === "direct" && terminalId) ||
                 (pixSource === "terminal" && !terminalId)
             ) {
-                fail("Configuração de recebimento Pix inválida");
+                fail(
+                    "Configuração de recebimento Pix inválida"
+                );
             }
 
         } else if (pixSource !== null) {
@@ -310,7 +332,9 @@ function normalizePayments(payments, expectedTotalInCents) {
             }
 
         } else if (installments !== null) {
-            fail("Parcelamento permitido apenas no crédito");
+            fail(
+                "Parcelamento permitido apenas no crédito"
+            );
         }
 
         normalized.push({
@@ -331,7 +355,9 @@ function normalizePayments(payments, expectedTotalInCents) {
     }
 
     if (remaining !== 0) {
-        fail("O total dos pagamentos não corresponde à venda");
+        fail(
+            "O total dos pagamentos não corresponde à venda"
+        );
     }
 
     return normalized;
@@ -422,7 +448,11 @@ function hashSale(sale) {
 // AUTORIZAÇÃO DENTRO DA TRANSAÇÃO
 // =====================================
 
-async function verifyAccess(storeId, employeeId, session) {
+async function verifyAccess(
+    storeId,
+    employeeId,
+    session
+) {
     const employee = await User.findOne({
         _id: employeeId,
         active: true
@@ -455,6 +485,9 @@ async function verifyAccess(storeId, employeeId, session) {
 // SERIALIZAR RESULTADO
 // =====================================
 
+// Não retornar os custos internos
+// ao operador durante a venda.
+
 function serializeSale(sale, replayed = false) {
     return {
         _id: String(sale._id),
@@ -465,11 +498,14 @@ function serializeSale(sale, replayed = false) {
 
         storeId: String(sale.store),
 
-        cashRegisterId: String(sale.cashRegister),
+        cashRegisterId:
+            String(sale.cashRegister),
 
-        cashSessionId: String(sale.cashSession),
+        cashSessionId:
+            String(sale.cashSession),
 
-        employeeId: String(sale.employee),
+        employeeId:
+            String(sale.employee),
 
         saleType: sale.saleType,
 
@@ -501,7 +537,11 @@ function serializeSale(sale, replayed = false) {
 // VALIDAR IDENTIFICADOR EXISTENTE
 // =====================================
 
-function verifyExistingSale(existing, hash, employeeId) {
+function verifyExistingSale(
+    existing,
+    hash,
+    employeeId
+) {
     if (
         String(existing.employee) !== String(employeeId) ||
         existing.requestHash !== hash
@@ -520,11 +560,15 @@ function verifyExistingSale(existing, hash, employeeId) {
 // =====================================
 
 function validateCalculation(calculation, sale) {
-    if (!calculation || !Array.isArray(calculation.items)) {
+    if (
+        !calculation ||
+        !Array.isArray(calculation.items)
+    ) {
         fail("Cálculo da venda inválido", 409);
     }
 
-    const totalInCents = toCents(calculation.total);
+    const totalInCents =
+        toCents(calculation.total);
 
     if (totalInCents !== sale.expectedTotalInCents) {
         fail(
@@ -545,7 +589,8 @@ function validateCalculation(calculation, sale) {
     let originalSubtotal = 0;
 
     for (const item of calculation.items) {
-        const productId = String(item.product);
+        const productId =
+            String(item.product);
 
         if (
             !validId(item.storeProduct) ||
@@ -557,19 +602,23 @@ function validateCalculation(calculation, sale) {
 
         expectedItems.delete(productId);
 
-        const unitPrice = toCents(item.unitPrice);
+        const unitPrice =
+            toCents(item.unitPrice);
 
-        const originalPrice = toCents(
-            item.originalUnitPrice
-        );
+        const originalPrice =
+            toCents(item.originalUnitPrice);
 
-        const itemSubtotal = toCents(item.subtotal);
+        const itemSubtotal =
+            toCents(item.subtotal);
 
         if (
             unitPrice > originalPrice ||
             itemSubtotal !== unitPrice * item.quantity
         ) {
-            fail("Subtotal do produto inconsistente", 409);
+            fail(
+                "Subtotal do produto inconsistente",
+                409
+            );
         }
 
         subtotal += itemSubtotal;
@@ -599,6 +648,56 @@ function validateCalculation(calculation, sale) {
 }
 
 // =====================================
+// VALIDAR CUSTOS HISTÓRICOS
+// =====================================
+
+// Os custos são obtidos pelo backend.
+//
+// Produtos sem custo cadastrado recebem
+// null e continuam disponíveis para venda.
+//
+// A ausência de custo não deve impedir
+// o atendimento ao cliente.
+//
+// A validação não modifica o total,
+// os pagamentos ou a quantidade vendida.
+
+function validateHistoricalCosts(items) {
+    for (const item of items) {
+        if (
+            !Object.hasOwn(
+                item,
+                "unitCostInCents"
+            )
+        ) {
+            fail(
+                "O cálculo interno não retornou o custo histórico.",
+                503
+            );
+        }
+
+        const cost = item.unitCostInCents;
+
+        if (cost === null) {
+            continue;
+        }
+
+        if (
+            !Number.isSafeInteger(cost) ||
+            cost < 0 ||
+            !Number.isSafeInteger(
+                cost * item.quantity
+            )
+        ) {
+            fail(
+                "Custo histórico do produto inconsistente.",
+                409
+            );
+        }
+    }
+}
+
+// =====================================
 // PROCESSAR VENDA
 // =====================================
 
@@ -618,11 +717,14 @@ async function createPdvSale(req, res, next) {
 
         const sale = normalizeSale(req.body);
 
-        const storeId = String(req.store._id);
+        const storeId =
+            String(req.store._id);
 
-        const employeeId = String(req.currentUser._id);
+        const employeeId =
+            String(req.currentUser._id);
 
-        const requestHash = hashSale(sale);
+        const requestHash =
+            hashSale(sale);
 
         await ensureIndexes();
 
@@ -690,13 +792,11 @@ async function createPdvSale(req, res, next) {
                                 cashRegister: register._id,
                                 status: "open"
                             },
-
                             {
                                 $inc: {
                                     __v: 1
                                 }
                             },
-
                             {
                                 new: true,
                                 session,
@@ -718,7 +818,14 @@ async function createPdvSale(req, res, next) {
                     let calculation;
 
                     try {
-                        calculation = await calculateCart({
+                        // Utilizar o cálculo interno
+                        // para preservar o custo de
+                        // cada produto na venda.
+                        //
+                        // A consulta ocorre dentro
+                        // da transação do MongoDB.
+
+                        calculation = await calculateCart.forOrder({
                             storeId,
 
                             items: sale.items,
@@ -729,11 +836,12 @@ async function createPdvSale(req, res, next) {
                         });
 
                     } catch (error) {
-
                         if (
                             /^(Estoque insuficiente|Um ou mais produtos|Loja não encontrada)/i
                                 .test(error.message) ||
-                            error.message.endsWith("não está disponível")
+                            error.message.endsWith(
+                                "não está disponível"
+                            )
                         ) {
                             fail(error.message, 409);
                         }
@@ -747,6 +855,14 @@ async function createPdvSale(req, res, next) {
                     );
 
                     // =====================================
+                    // VALIDAR CUSTO HISTÓRICO
+                    // =====================================
+
+                    validateHistoricalCosts(
+                        calculation.items
+                    );
+
+                    // =====================================
                     // VALIDAR MAQUININHAS
                     // =====================================
 
@@ -755,17 +871,25 @@ async function createPdvSale(req, res, next) {
                     for (const payment of sale.payments) {
                         const terminal =
                             await resolvePaymentTerminal({
-                                terminalId: payment.terminalId,
+                                terminalId:
+                                    payment.terminalId,
+
                                 storeId,
-                                method: payment.method,
+
+                                method:
+                                    payment.method,
+
                                 provider: "manual",
+
                                 session
                             });
 
                         const feeSnapshot =
                             calculateTerminalFee({
                                 terminal,
-                                method: payment.method,
+
+                                method:
+                                    payment.method,
 
                                 installments:
                                     payment.installments,
@@ -803,6 +927,16 @@ async function createPdvSale(req, res, next) {
                                     identified: false
                                 },
 
+                                // Os itens incluem:
+                                // - Preço original;
+                                // - Preço promocional;
+                                // - Quantidade;
+                                // - Subtotal;
+                                // - Custo histórico em centavos.
+                                //
+                                // Não utilizar custos enviados
+                                // pelo frontend.
+
                                 items: calculation.items,
 
                                 originalSubtotal:
@@ -822,7 +956,8 @@ async function createPdvSale(req, res, next) {
 
                                 deliveryFee: 0,
 
-                                fulfillmentMethod: "in_store",
+                                fulfillmentMethod:
+                                    "in_store",
 
                                 // =====================================
                                 // IDENTIFICAÇÃO FISCAL
@@ -859,7 +994,6 @@ async function createPdvSale(req, res, next) {
                                 status: "completed"
                             }
                         ],
-
                         { session }
                     );
 
@@ -916,7 +1050,8 @@ async function createPdvSale(req, res, next) {
 
                             status: "approved",
 
-                            approvedAttempt: attemptId,
+                            approvedAttempt:
+                                attemptId,
 
                             employee: employeeId,
 
@@ -1018,14 +1153,17 @@ async function createPdvSale(req, res, next) {
 
                             direction: "out",
 
-                            quantity: item.quantity,
+                            quantity:
+                                item.quantity,
 
                             reason:
                                 `Venda PDV ${order._id}`,
 
-                            order: order._id,
+                            order:
+                                order._id,
 
-                            employee: employeeId,
+                            employee:
+                                employeeId,
 
                             session
                         });
@@ -1060,7 +1198,8 @@ async function createPdvSale(req, res, next) {
                                 saleType:
                                     sale.saleType,
 
-                                environment: "test",
+                                environment:
+                                    "test",
 
                                 totalInCents:
                                     sale.expectedTotalInCents,
@@ -1071,17 +1210,15 @@ async function createPdvSale(req, res, next) {
 
                                 cashNetInCents,
 
-                                status: "completed"
+                                status:
+                                    "completed"
                             }
                         ],
-
                         { session }
                     );
 
                     return serializeSale(record);
-
                 },
-
                 {
                     readPreference: "primary",
 
@@ -1108,6 +1245,7 @@ async function createPdvSale(req, res, next) {
             ) {
                 const existing = await PdvSale.findOne({
                     store: storeId,
+
                     requestId: sale.requestId
                 });
 
@@ -1139,7 +1277,6 @@ async function createPdvSale(req, res, next) {
             });
 
     } catch (error) {
-
         if (error.statusCode) {
             return res.status(error.statusCode).json({
                 message: error.message
@@ -1167,7 +1304,11 @@ async function createPdvSale(req, res, next) {
 // RECUPERAR RESULTADO DE UMA VENDA
 // =====================================
 
-async function getPdvSaleByRequestId(req, res, next) {
+async function getPdvSaleByRequestId(
+    req,
+    res,
+    next
+) {
     try {
         if (
             process.env.PDV_TEST_ENABLED !== "true" ||
@@ -1190,7 +1331,8 @@ async function getPdvSaleByRequestId(req, res, next) {
 
             employee: req.currentUser._id,
 
-            requestId: requestId.toLowerCase()
+            requestId:
+                requestId.toLowerCase()
         }).lean();
 
         if (!sale) {
@@ -1207,7 +1349,6 @@ async function getPdvSaleByRequestId(req, res, next) {
         });
 
     } catch (error) {
-
         if (error.statusCode) {
             return res.status(error.statusCode).json({
                 message: error.message
