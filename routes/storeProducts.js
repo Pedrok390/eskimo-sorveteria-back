@@ -7,7 +7,8 @@ const StoreProduct = require("../models/storeProducts");
 const {
     getStoreProducts,
     getStoreProductById,
-    updateStoreProduct
+    updateStoreProduct,
+    getInventoryReport
 } = require("../controllers/storeProducts");
 
 const auth = require("../middlewares/auth");
@@ -68,6 +69,17 @@ function requireStoreOwner(req, res, next) {
 // =====================================
 // LISTAR PRODUTOS DA UNIDADE
 // =====================================
+
+// =====================================
+// CONSULTAR INVENTÁRIO DA UNIDADE
+// =====================================
+
+router.get(
+    "/store/:storeId/inventory",
+    auth,
+    storeAccess,
+    getInventoryReport
+);
 
 router.get(
     "/store/:storeId",

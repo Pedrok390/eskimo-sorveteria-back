@@ -2006,6 +2006,467 @@ function createPeriods(range) {
     return periods;
 }
 
+// =====================================
+// ANÁLISE DE MOVIMENTO
+// =====================================
+
+const ACTIVITY_WEEKDAYS = [
+    {
+        weekday: 1,
+        name: "Segunda-feira"
+    },
+    {
+        weekday: 2,
+        name: "Terça-feira"
+    },
+    {
+        weekday: 3,
+        name: "Quarta-feira"
+    },
+    {
+        weekday: 4,
+        name: "Quinta-feira"
+    },
+    {
+        weekday: 5,
+        name: "Sexta-feira"
+    },
+    {
+        weekday: 6,
+        name: "Sábado"
+    },
+    {
+        weekday: 7,
+        name: "Domingo"
+    }
+];
+
+const activityHourFormatter =
+    new Intl.DateTimeFormat(
+        "en-GB",
+        {
+            timeZone: TIME_ZONE,
+            hour: "2-digit",
+            hourCycle: "h23"
+        }
+    );
+
+// =====================================
+// IDENTIFICAR DIA DA SEMANA
+// =====================================
+
+function getActivityWeekday(day) {
+    const date = new Date(
+        `${day}T00:00:00.000Z`
+    );
+
+    const weekday =
+        date.getUTCDay();
+
+    if (!Number.isInteger(weekday)) {
+        fail(
+            "Dia da semana inconsistente.",
+            503
+        );
+    }
+
+    // Segunda-feira = 1
+    // Domingo = 7
+
+    return weekday === 0
+        ? 7
+        : weekday;
+}
+
+// =====================================
+// IDENTIFICAR HORÁRIO LOCAL
+// =====================================
+
+function getActivityHour(date) {
+    const hourPart =
+        activityHourFormatter
+            .formatToParts(date)
+            .find(part =>
+                part.type === "hour"
+            );
+
+    const hour = Number(
+        hourPart?.value
+    );
+
+    if (
+        !Number.isInteger(hour) ||
+        hour < 0 ||
+        hour > 23
+    ) {
+        fail(
+            "Horário da venda inconsistente.",
+            503
+        );
+    }
+
+    return hour;
+}
+
+// =====================================
+// CRIAR MATRIZ DE MOVIMENTO
+// =====================================
+
+function createActivity() {
+    const cells = [];
+
+    for (
+        let weekday = 1;
+        weekday <= 7;
+        weekday++
+    ) {
+        for (
+            let hour = 0;
+            hour < 24;
+            hour++
+        ) {
+            cells.push({
+                weekday,
+
+                hour,
+
+                summary:
+                    createSummary()
+            });
+        }
+    }
+
+    return {
+        cells
+    };
+}
+
+// =====================================
+// ACUMULAR VENDA POR DIA E HORÁRIO
+// =====================================
+
+function accumulateActivity(
+    activity,
+    order,
+    financial
+) {
+    // Utiliza o mesmo horário considerado
+    // pelo relatório financeiro.
+
+    const soldAt =
+        getSoldAt(order);
+
+    const weekday =
+        getActivityWeekday(
+            localDate(soldAt)
+        );
+
+    const hour =
+        getActivityHour(soldAt);
+
+    const index =
+        (weekday - 1) * 24 +
+        hour;
+
+    const cell =
+        activity.cells[index];
+
+    if (
+        !cell ||
+        cell.weekday !== weekday ||
+        cell.hour !== hour
+    ) {
+        fail(
+            "Agrupamento de movimento inconsistente.",
+            503
+        );
+    }
+
+    // Reaproveita as regras financeiras
+    // já utilizadas pelo relatório.
+
+    accumulateSale(
+        cell.summary,
+        order,
+        financial
+    );
+}
+
+// =====================================
+// CONSOLIDAR INDICADORES
+// =====================================
+
+function summarizeActivity(rows) {
+    const summary =
+        Object.fromEntries(
+            SUMMARY_FIELDS.map(
+                field => [field, 0]
+            )
+        );
+
+    for (const row of rows) {
+        for (const field of SUMMARY_FIELDS) {
+            summary[field] =
+                addAmounts(
+                    summary[field],
+                    row.summary[field]
+                );
+        }
+    }
+
+    summary.averageTicketInCents =
+        summary.validSales > 0
+
+            ? Math.round(
+                summary.netInCents /
+                summary.validSales
+            )
+
+            : null;
+
+    return summary;
+}
+
+// =====================================
+// CONTAR DIAS DO INTERVALO
+// =====================================
+
+function countActivityDays(
+    range,
+    asOfDate
+) {
+    const days = Array.from(
+        { length: 7 },
+        () => ({
+            calendarDays: 0,
+            elapsedCalendarDays: 0
+        })
+    );
+
+    let current =
+        range.startDate;
+
+    while (
+        current <= range.endDate
+    ) {
+        const weekday =
+            getActivityWeekday(current);
+
+        const item =
+            days[weekday - 1];
+
+        item.calendarDays += 1;
+
+        if (current <= asOfDate) {
+            item.elapsedCalendarDays += 1;
+        }
+
+        current = nextDay(current);
+    }
+
+    return days;
+}
+
+// =====================================
+// VALIDAR TOTAIS FINANCEIROS
+// =====================================
+
+function validateActivityTotals(
+    rows,
+    summary
+) {
+    const totals =
+        summarizeActivity(rows);
+
+    for (const field of SUMMARY_FIELDS) {
+        if (
+            totals[field] !==
+            summary[field]
+        ) {
+            fail(
+                "Os indicadores de movimento não foram conciliados.",
+                503
+            );
+        }
+    }
+
+    if (
+        totals.averageTicketInCents !==
+        summary.averageTicketInCents
+    ) {
+        fail(
+            "Ticket médio do movimento inconsistente.",
+            503
+        );
+    }
+
+    return totals;
+}
+
+// =====================================
+// FINALIZAR ANÁLISE DE MOVIMENTO
+// =====================================
+
+function finalizeActivity(
+    activity,
+    summary,
+    range
+) {
+    const asOfDate =
+        localDate(new Date());
+
+    const calendar =
+        countActivityDays(
+            range,
+            asOfDate
+        );
+
+    // =====================================
+    // MATRIZ: 7 DIAS X 24 HORAS
+    // =====================================
+
+    const matrix =
+        activity.cells.map(cell => ({
+            weekday:
+                cell.weekday,
+
+            hour:
+                cell.hour,
+
+            summary:
+                summarizeActivity([cell])
+        }));
+
+    // =====================================
+    // AGRUPAMENTO POR DIA DA SEMANA
+    // =====================================
+
+    const weekdays =
+        ACTIVITY_WEEKDAYS.map(day => {
+            const rows =
+                matrix.filter(
+                    item =>
+                        item.weekday ===
+                        day.weekday
+                );
+
+            const counts =
+                calendar[day.weekday - 1];
+
+            return {
+                weekday:
+                    day.weekday,
+
+                name:
+                    day.name,
+
+                calendarDays:
+                    counts.calendarDays,
+
+                elapsedCalendarDays:
+                    counts.elapsedCalendarDays,
+
+                summary:
+                    summarizeActivity(rows)
+            };
+        });
+
+    // =====================================
+    // AGRUPAMENTO POR HORÁRIO
+    // =====================================
+
+    const hours = Array.from(
+        { length: 24 },
+
+        (_, hour) => ({
+            hour,
+
+            summary:
+                summarizeActivity(
+                    matrix.filter(
+                        item =>
+                            item.hour === hour
+                    )
+                )
+        })
+    );
+
+    // =====================================
+    // VALIDAR E CONCILIAR
+    // =====================================
+
+    const totals =
+        validateActivityTotals(
+            matrix,
+            summary
+        );
+
+    validateActivityTotals(
+        weekdays,
+        summary
+    );
+
+    validateActivityTotals(
+        hours,
+        summary
+    );
+
+    const calendarDays =
+        weekdays.reduce(
+            (total, item) =>
+                total + item.calendarDays,
+
+            0
+        );
+
+    const elapsedCalendarDays =
+        weekdays.reduce(
+            (total, item) =>
+                total + item.elapsedCalendarDays,
+
+            0
+        );
+
+    if (
+        calendarDays !== range.days ||
+        elapsedCalendarDays > calendarDays
+    ) {
+        fail(
+            "Calendário da análise de movimento inconsistente.",
+            503
+        );
+    }
+
+    // =====================================
+    // RESULTADO
+    // =====================================
+
+    return {
+        basis:
+            "sales_date_current_refunds",
+
+        timeZone:
+            TIME_ZONE,
+
+        asOfDate,
+
+        calendarDays,
+
+        elapsedCalendarDays,
+
+        complete:
+            summary.excludedSales === 0,
+
+        totals,
+
+        weekdays,
+
+        hours,
+
+        matrix
+    };
+}
+
 function getPeriodKey(order, groupBy) {
     const day =
         localDate(getSoldAt(order));
@@ -2329,6 +2790,9 @@ async function getSalesReport(req, res) {
         const ranking =
             createRanking();
 
+        const activity =
+            createActivity();
+
         const periods =
             createPeriods(range);
 
@@ -2454,6 +2918,12 @@ async function getSalesReport(req, res) {
                 merchandise,
                 fullyReturned
             );
+
+            accumulateActivity(
+                activity,
+                order,
+                financial
+            );
         }
 
         finalizeReportSummary(summary);
@@ -2498,6 +2968,13 @@ async function getSalesReport(req, res) {
             finalizeRanking(
                 ranking,
                 summary
+            );
+
+        const activityResult =
+            finalizeActivity(
+                activity,
+                summary,
+                range
             );
 
         // =====================================
@@ -2547,7 +3024,9 @@ async function getSalesReport(req, res) {
 
             channels: channelResults,
 
-            ranking: rankingResult
+            ranking: rankingResult,
+
+            activity: activityResult
         });
 
     } catch (error) {

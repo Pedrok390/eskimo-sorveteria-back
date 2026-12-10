@@ -35,6 +35,10 @@ const storeProductsRouter = require(
 const promotionsRouter = require("./routes/promotions");
 const cartRouter = require("./routes/cart");
 
+const suppliersRouter = require(
+    "./routes/suppliers"
+);
+
 const stockMovementRouter = require(
     "./routes/stockMovements"
 );
@@ -132,6 +136,7 @@ app.use("/store-products", storeProductsRouter);
 app.use("/promotions", promotionsRouter);
 app.use("/cart", cartRouter);
 app.use("/stock-movements", stockMovementRouter);
+app.use("/suppliers", suppliersRouter);
 
 app.use("/cash", cashSessionsRouter);
 app.use("/cash/registers", cashRegistersRouter);
