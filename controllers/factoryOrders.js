@@ -1468,17 +1468,18 @@ module.exports.downloadFactoryOrderWorkbook =
             const original =
                 Buffer.from(template.xlsx);
 
+            const { loadFactoryOrderHeader } = require("../utils/factoryOrderWorkbookHeader");
+            const workbookHeader = await loadFactoryOrderHeader(order);
             const generated =
-                await generateFactoryOrderWorkbook(
-                    original,
-                    order
-                );
+                await generateFactoryOrderWorkbook(original, order, workbookHeader);
 
             if (
 
                 !Buffer.isBuffer(generated.buffer) ||
 
                 !generated.buffer.length ||
+
+                generated.audit?.headerCells?.length !== 5 ||
 
                 generated.audit
                     ?.formulaRecalculationVerified !== true ||
@@ -2474,19 +2475,18 @@ async function buildFactoryOrderEmailPreview(
     // GERAR E VALIDAR ANEXO
     // =====================================
 
+    const { loadFactoryOrderHeader } = require("../utils/factoryOrderWorkbookHeader");
+    const workbookHeader = await loadFactoryOrderHeader(order);
     const generated =
-        await generateFactoryOrderWorkbook(
-
-            Buffer.from(template.xlsx),
-
-            order
-        );
+        await generateFactoryOrderWorkbook(Buffer.from(template.xlsx), order, workbookHeader);
 
     if (
 
         !Buffer.isBuffer(generated.buffer) ||
 
         !generated.buffer.length ||
+
+        generated.audit?.headerCells?.length !== 5 ||
 
         generated.audit
             ?.formulaRecalculationVerified !== true ||
@@ -2626,6 +2626,8 @@ async function buildFactoryOrderEmailPreview(
 
         totals:
             generated.audit.totals,
+
+        workbookHeader,
 
         quantities:
             order.items.map(item => ({
@@ -6027,7 +6029,9 @@ module.exports.getFactoryOrderReceiving =
 
                 canConfirmStock:
 
-                    req.currentUser.role === "owner",
+                    ["owner", "employee"].includes(
+                        req.currentUser.role
+                    ),
 
                 canApproveReceiving:
 
@@ -8189,12 +8193,13 @@ async function applyFactoryReceivingStockReview({
         );
     }
 
-    const approvedRecord = {
-        ...record,
-        status: "approved"
-    };
-
-    const movements = await moveFactoryReceivingRecordStock(order, approvedRecord, actorId, session);
+    const movements =
+        await moveFactoryReceivingRecordStock(
+            order,
+            record,
+            actorId,
+            session
+        );
 
     const originals = factoryReceiptOrderItems(order);
 

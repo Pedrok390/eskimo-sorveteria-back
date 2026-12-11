@@ -1326,6 +1326,33 @@ async function parseFactoryTemplate(buffer) {
     };
 }
 
+
+// Leitura do cabecalho do modelo Eskimo, sem alterar o importador de produtos.
+function readFactoryOrderHeaderLayout(entries, filename) {
+    const files = new Map();
+    for (const name of [filename, "xl/sharedStrings.xml", "xl/workbook.xml", "xl/styles.xml"]) {
+        if (entries.has(name)) files.set(name, entries.get(name).toString("utf8"));
+    }
+    const sheet = readWorksheet(files, filename, getSharedStrings(files));
+    const root = readXml(files, filename);
+    const merges = new Set(children(child(root, "mergeCells"), "mergeCell").map(node => attr(node, "ref")));
+    const workbook = readXml(files, "xl/workbook.xml");
+    const date1904 = ["1", "true"].includes(attr(child(workbook, "workbookPr"), "date1904"));
+    const dateCell = children(child(root, "sheetData"), "row")
+        .flatMap(row => children(row, "c"))
+        .find(cell => attr(cell, "r") === "D3");
+    const styles = readXml(files, "xl/styles.xml");
+    const dateStyle = children(child(styles, "cellXfs"), "xf")[Number(attr(dateCell, "s") || "0")];
+    return {
+        cells: sheet.cells,
+        merges,
+        date1904,
+        dateNumberFormat: attr(dateStyle, "numFmtId"),
+        canEdit: address => canFillCell(sheet, address)
+    };
+}
+
 module.exports = {
-    parseFactoryTemplate
+    parseFactoryTemplate,
+    readFactoryOrderHeaderLayout
 };

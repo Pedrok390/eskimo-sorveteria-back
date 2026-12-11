@@ -1918,7 +1918,8 @@ function recalculateFactoryWorkbook(
 
 async function generateFactoryOrderWorkbook(
     originalBuffer,
-    order
+    order,
+    header
 ) {
 
     if (
@@ -2020,6 +2021,17 @@ async function generateFactoryOrderWorkbook(
             calculated
         );
 
+    // APIs de exportacao e envio fornecem o cabecalho fiscal.
+    // Chamadas internas antigas sem cabecalho permanecem compativeis.
+    let headerCells = [];
+    if (header !== undefined) {
+        const { patchFactoryOrderHeader } = require("./factoryOrderWorkbookHeader");
+        const filled = patchFactoryOrderHeader(modified, worksheet, header);
+        modified.set(worksheet, Buffer.from(filled.xml, "utf8"));
+        modified.set("xl/styles.xml", Buffer.from(filled.stylesXml, "utf8"));
+        headerCells = filled.changedCells;
+    }
+
     const modifiedCount =
         [...entries.keys()].filter(
             name =>
@@ -2087,6 +2099,8 @@ async function generateFactoryOrderWorkbook(
             patched.changedCells,
 
         audit: {
+
+            headerCells,
 
             originalSha256:
                 order.templateSha256,
