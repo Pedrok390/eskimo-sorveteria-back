@@ -143,6 +143,20 @@ storeProductSchema.index(
     }
 );
 
+storeProductSchema.add({
+
+    factoryCostSyncRevision: {
+
+        type: Number,
+
+        default: 0,
+
+        min: 0,
+
+        select: false
+    }
+});
+
 module.exports = mongoose.model(
     "StoreProduct",
     storeProductSchema

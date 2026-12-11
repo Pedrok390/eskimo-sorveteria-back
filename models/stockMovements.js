@@ -103,6 +103,27 @@ stockMovementSchema.index({
   order: 1
 });
 
+
+
+stockMovementSchema.add({
+
+    factoryReceivingRecord: {
+
+        type: mongoose.Schema.Types.ObjectId,
+
+        default: undefined
+    },
+
+    factoryCode: {
+
+        type: String,
+
+        match: /^\d{1,20}$/,
+
+        default: undefined
+    }
+});
+
 module.exports = mongoose.model(
   "StockMovement",
   stockMovementSchema

@@ -23,7 +23,8 @@ async function moveStock({
   reason = "",
   order = null,
   employee = null,
-  session = null
+  session = null,
+  factoryReceipt = null
 }) {
 
   // =====================================
@@ -68,7 +69,62 @@ async function moveStock({
   // FILTRO PARA ALTERAÇÃO ATÔMICA
   // =====================================
 
-  const filter = {_id: storeProductId};
+
+
+  const filter = {
+      _id: storeProductId
+  };
+
+  if (factoryReceipt !== null) {
+
+      if (
+
+          !session?.inTransaction() ||
+
+          type !== "purchase" ||
+
+          direction !== "in" ||
+
+          !Number.isSafeInteger(numericQuantity) ||
+
+          ![
+
+              factoryReceipt.orderId,
+
+              factoryReceipt.recordId,
+
+              factoryReceipt.storeId,
+
+              factoryReceipt.productId
+
+          ].every(value =>
+
+              /^[a-f0-9]{24}$/i.test(String(value || ""))
+
+          ) ||
+
+          !/^\d{1,20}$/.test(
+              String(factoryReceipt.code || "")
+          )
+
+      ) {
+
+          throw Object.assign(
+
+              new Error(
+                  "Movimentação de fábrica sem transação ou identificação válida."
+              ),
+
+              { statusCode: 409 }
+          );
+      }
+
+      filter.store = factoryReceipt.storeId;
+
+      filter.product = factoryReceipt.productId;
+  }
+
+
 
   if (direction === "out") {
 
@@ -209,6 +265,21 @@ async function moveStock({
   // =====================================
 
   const movementData = {
+
+    ...(factoryReceipt ? {
+
+        factoryOrder:
+            factoryReceipt.orderId,
+
+        factoryReceivingRecord:
+            factoryReceipt.recordId,
+
+        factoryCode:
+            factoryReceipt.code
+
+    } : {}),
+
+
     store:
       storeProductBefore.store,
 

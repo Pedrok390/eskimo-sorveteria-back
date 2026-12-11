@@ -367,7 +367,8 @@ module.exports.getStockMovements =
                     .select(
                         "_id store storeProduct product " +
                         "type direction quantity stockBefore " +
-                        "stockAfter reason employee order createdAt"
+                        "stockAfter reason employee order createdAt " +
+                        "factoryOrder factoryReceivingRecord factoryCode"
                     )
                     .populate(
                         "product",
@@ -402,7 +403,16 @@ module.exports.getStockMovements =
                         records.length > historyLimit,
 
                     items:
-                        records.slice(0, historyLimit)
+
+                        await enrichFactoryPurchaseHistory(
+
+                            records.slice(
+                                0,
+                                historyLimit
+                            ),
+
+                            req.store._id
+                        )
                 });
             }
 
@@ -1037,3 +1047,195 @@ module.exports.applyInventoryCount =
             }
         }
     };
+
+
+
+async function enrichFactoryPurchaseHistory(
+    records,
+    storeId
+) {
+
+    const FactoryOrder =
+        require("../models/factoryOrders");
+
+    const Supplier =
+        require("../models/suppliers");
+
+    const orderIds = [
+
+        ...new Set(
+
+            records
+
+                .filter(record =>
+
+                    record.type === "purchase" &&
+
+                    record.direction === "in" &&
+
+                    record.factoryOrder
+
+                )
+
+                .map(record =>
+                    String(record.factoryOrder)
+                )
+        )
+    ];
+
+    const orders = orderIds.length
+
+        ? await FactoryOrder.find({
+
+            _id: { $in: orderIds },
+
+            store: storeId
+
+        })
+            .select("_id supplier")
+            .lean()
+
+        : [];
+
+    const orderMap = new Map(
+
+        orders.map(order => [
+            String(order._id),
+            order
+        ])
+    );
+
+    const supplierIds = [
+
+        ...new Set(
+
+            orders
+
+                .filter(order => order.supplier)
+
+                .map(order =>
+                    String(order.supplier)
+                )
+        )
+    ];
+
+    const suppliers = supplierIds.length
+
+        ? await Supplier.find({
+
+            _id: { $in: supplierIds },
+
+            store: storeId
+
+        })
+            .select("_id name")
+            .lean()
+
+        : [];
+
+    const supplierMap = new Map(
+
+        suppliers.map(supplier => [
+            String(supplier._id),
+            supplier
+        ])
+    );
+
+    return records.map(record => {
+
+        const {
+
+            factoryOrder,
+
+            factoryReceivingRecord,
+
+            factoryCode,
+
+            ...movement
+
+        } = record;
+
+        if (movement.type !== "purchase") {
+
+            return {
+
+                ...movement,
+
+                origin: movement.type,
+
+                factoryPurchase: null
+            };
+        }
+
+        if (!factoryOrder) {
+
+            return {
+
+                ...movement,
+
+                origin: "manual_purchase",
+
+                factoryPurchase: null
+            };
+        }
+
+        const order =
+            orderMap.get(String(factoryOrder));
+
+        const supplier = order?.supplier
+
+            ? supplierMap.get(
+                String(order.supplier)
+            )
+
+            : null;
+
+        return {
+
+            ...movement,
+
+            origin: "factory_purchase",
+
+            factoryPurchase: {
+
+                orderId:
+
+                    order
+                        ? String(order._id)
+                        : null,
+
+                orderNumber:
+
+                    order
+
+                        ? String(order._id)
+                            .slice(-8)
+                            .toUpperCase()
+
+                        : null,
+
+                supplierName:
+                    supplier?.name || null,
+
+                factoryCode:
+
+                    order && factoryCode
+
+                        ? String(factoryCode)
+
+                        : null,
+
+                receivingRecordId:
+
+                    order && factoryReceivingRecord
+
+                        ? String(factoryReceivingRecord)
+
+                        : null,
+
+                referenceAvailable:
+                    Boolean(order)
+            }
+        };
+    });
+}

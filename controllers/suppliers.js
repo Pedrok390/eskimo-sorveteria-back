@@ -85,10 +85,16 @@ function validId(value) {
     );
 }
 
-function requireAccess(req) {
+function requireAccess(req, operational = false) {
     if (
         !req.store?._id ||
-        req.currentUser?.role !== "owner"
+        !(
+            req.currentUser?.role === "owner" ||
+            (
+                operational &&
+                req.currentUser?.role === "employee"
+            )
+        )
     ) {
         fail(
             "Operacao nao autorizada.",
@@ -266,7 +272,10 @@ function serializeSupplier(record) {
 module.exports.getSuppliers =
     async (req, res, next) => {
         try {
-            requireAccess(req);
+            requireAccess(req, true);
+
+            const employee =
+                req.currentUser.role === "employee";
 
             res.set(
                 "Cache-Control",
@@ -328,6 +337,14 @@ module.exports.getSuppliers =
                 filter.type = type;
             }
 
+
+
+            if (employee) {
+
+                filter.type = "factory";
+                filter.active = true;
+            }
+
             const search =
                 normalizeName(q);
 
@@ -363,7 +380,20 @@ module.exports.getSuppliers =
                 items:
                     records
                         .slice(0, pageLimit)
-                        .map(serializeSupplier)
+                        .map(record => {
+
+                            if (!employee) {
+                                return serializeSupplier(record);
+                            }
+
+                            return {
+                                _id: String(record._id),
+                                storeId: String(record.store),
+                                name: record.name,
+                                type: record.type,
+                                active: record.active
+                            };
+                        })
             });
 
         } catch (error) {

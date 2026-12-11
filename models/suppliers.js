@@ -77,6 +77,49 @@ const supplierSchema = new mongoose.Schema(
             default: true
         },
 
+        factoryTemplateState: {
+            activeTemplateId: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: "FactoryTemplate",
+                default: null
+            },
+
+            activeVersion: {
+                type: Number,
+                default: null
+            },
+
+            history: {
+                type: [{
+                    _id: false,
+
+                    template: {
+                        type: mongoose.Schema.Types.ObjectId,
+                        ref: "FactoryTemplate",
+                        required: true
+                    },
+
+                    version: {
+                        type: Number,
+                        required: true
+                    },
+
+                    activatedAt: {
+                        type: Date,
+                        required: true
+                    },
+
+                    activatedBy: {
+                        type: mongoose.Schema.Types.ObjectId,
+                        ref: "User",
+                        required: true
+                    }
+                }],
+
+                default: []
+            }
+        },
+
         createdBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
@@ -110,6 +153,106 @@ supplierSchema.index({
     store: 1,
     active: 1,
     nameKey: 1
+});
+
+
+
+// =====================================
+// CONFIGURACAO DE EMAIL DE COMPRAS
+// =====================================
+
+supplierSchema.add({
+
+    factoryOrderEmail: {
+
+        type: new mongoose.Schema({
+
+            recipient: {
+
+                type: String,
+
+                trim: true,
+
+                maxlength: 254,
+
+                default: ""
+            },
+
+            cc: {
+
+                type: [String],
+
+                default: [],
+
+                validate: {
+
+                    validator: values =>
+                        values.length <= 5,
+
+                    message:
+                        "Limite de cinco destinatários em cópia."
+                }
+            },
+
+            replyTo: {
+
+                type: String,
+
+                trim: true,
+
+                maxlength: 254,
+
+                default: ""
+            },
+
+            revision: {
+
+                type: Number,
+
+                default: 0,
+
+                min: 0,
+
+                validate: Number.isSafeInteger
+            },
+
+            updatedAt: {
+
+                type: Date,
+
+                default: null
+            },
+
+            updatedBy: {
+
+                type: mongoose.Schema.Types.ObjectId,
+
+                ref: "User",
+
+                default: null
+            }
+
+        }, {
+            _id: false
+        }),
+
+        default: undefined
+    }
+});
+
+
+supplierSchema.add({
+
+    factoryCostSyncRevision: {
+
+        type: Number,
+
+        default: 0,
+
+        min: 0,
+
+        select: false
+    }
 });
 
 module.exports = mongoose.model(

@@ -26,6 +26,22 @@ function requireOwner(req, res, next) {
     return next();
 }
 
+
+function requirePurchaseOperator(req, res, next) {
+
+    if (
+        !["owner", "employee"].includes(
+            req.currentUser?.role
+        )
+    ) {
+        return res.status(403).send({
+            message: "Operação não autorizada."
+        });
+    }
+
+    return next();
+}
+
 const guards = [
     auth,
     storeAccess,
@@ -34,7 +50,9 @@ const guards = [
 
 router.get(
     "/store/:storeId",
-    ...guards,
+    auth,
+    storeAccess,
+    requirePurchaseOperator,
     getSuppliers
 );
 
