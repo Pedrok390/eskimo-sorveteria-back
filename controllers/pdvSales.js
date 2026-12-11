@@ -1,3 +1,5 @@
+const { isApprovalEnvironment } = require("../config/environment");
+
 
 const mongoose = require("mongoose");
 
@@ -706,8 +708,7 @@ async function createPdvSale(req, res, next) {
         // Proteção do ambiente principal.
 
         if (
-            process.env.PDV_TEST_ENABLED !== "true" ||
-            mongoose.connection.name !== "eskimo_approval_test"
+            !isApprovalEnvironment(mongoose.connection, "PDV_TEST_ENABLED")
         ) {
             fail(
                 "Registro de vendas PDV indisponível neste ambiente",
@@ -1311,8 +1312,7 @@ async function getPdvSaleByRequestId(
 ) {
     try {
         if (
-            process.env.PDV_TEST_ENABLED !== "true" ||
-            mongoose.connection.name !== "eskimo_approval_test"
+            !isApprovalEnvironment(mongoose.connection, "PDV_TEST_ENABLED")
         ) {
             fail(
                 "Registro de vendas PDV indisponível neste ambiente",

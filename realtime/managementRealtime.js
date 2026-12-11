@@ -1,3 +1,5 @@
+const { getAllowedOrigins } = require("../config/environment");
+
 const { Server } = require("socket.io");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
@@ -165,13 +167,7 @@ async function authenticateSocket(socket, next) {
 // =====================================
 
 function attachManagementRealtime(httpServer) {
-    const allowedOrigins = [
-        "http://localhost:5173",
-        "http://localhost:5174",
-        process.env.ADMIN_URL
-    ]
-        .filter(Boolean)
-        .map(origin => origin.replace(/\/+$/, ""));
+    const allowedOrigins = getAllowedOrigins("management");
 
     const io = new Server(httpServer, {
         transports: ["websocket"],

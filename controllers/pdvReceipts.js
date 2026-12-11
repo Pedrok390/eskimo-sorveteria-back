@@ -1,3 +1,5 @@
+const { isApprovalEnvironment } = require("../config/environment");
+
 
 const mongoose = require("mongoose");
 
@@ -278,9 +280,7 @@ async function getLastPdvReceipt(req, res, next) {
         // de testes no banco principal.
 
         if (
-            process.env.PDV_TEST_ENABLED !== "true" ||
-            mongoose.connection.name !==
-                "eskimo_approval_test"
+            !isApprovalEnvironment(mongoose.connection, "PDV_TEST_ENABLED")
         ) {
             fail(
                 "Comprovantes indisponíveis neste ambiente",

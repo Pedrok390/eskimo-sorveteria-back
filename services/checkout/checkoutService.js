@@ -383,7 +383,7 @@ async function prepareOnlineCheckout({
     // CALCULAR TOTAL DEFINITIVO
 
     const calculated =
-        await calculateCart({
+        await calculateCart.forOrder({
 
             storeId,
 
@@ -428,7 +428,13 @@ async function prepareOnlineCheckout({
             currentAmountInCents:
                 amountInCents,
 
-            cartCalculation: calculated,
+            cartCalculation: {
+                ...calculated,
+                items: calculated.items.map(item => {
+                    const { unitCostInCents, ...publicItem } = item;
+                    return publicItem;
+                })
+            },
 
             delivery: {
                 feeInCents: quote.feeInCents,

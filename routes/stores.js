@@ -1,3 +1,5 @@
+const { isApprovalEnvironment } = require("../config/environment");
+
 const router = require("express").Router();
 
 const mongoose = require("mongoose");
@@ -58,8 +60,7 @@ function requireFiscalTestEnvironment(req, res, next) {
     res.set("Cache-Control", "no-store");
 
     if (
-        process.env.FISCAL_CERTIFICATE_TEST_ENABLED !== "true" ||
-        mongoose.connection.name !== "eskimo_approval_test"
+        !isApprovalEnvironment(mongoose.connection, "FISCAL_CERTIFICATE_TEST_ENABLED")
     ) {
         return res.status(503).json({
             message:
@@ -241,6 +242,15 @@ router.get(
     storeAccess,
 
     getStoreById
+);
+
+router.use(
+    "/:storeId/fiscal-products",
+    auth,
+    storeAccess,
+    requireStoreOwner,
+    requireFiscalTestEnvironment,
+    require("./fiscalProducts")
 );
 
 module.exports = router;

@@ -5,6 +5,13 @@ const cors = require("cors");
 
 require("dotenv").config();
 
+const { validateStartup } = require("./config/environment");
+
+const runtimeConfig = validateStartup(
+    process.env,
+    mongoose.mongo.MongoClient
+);
+
 // =====================================
 // MIDDLEWARES E SERVIÇOS
 // =====================================
@@ -90,12 +97,7 @@ installPerformanceMonitor(app);
 
 app.use(
     cors({
-        origin: [
-            "http://localhost:5173",
-            "http://localhost:5174",
-            process.env.FRONTEND_URL,
-            process.env.ADMIN_URL
-        ].filter(Boolean)
+        origin: runtimeConfig.allowedOrigins
     })
 );
 
@@ -105,17 +107,7 @@ app.use(express.json());
 // MONGODB
 // =====================================
 
-mongoose
-    .connect(process.env.MONGODB_URI)
-    .then(() => {
-        console.log("MongoDB conectado");
-    })
-    .catch(error => {
-        console.error(
-            "Erro ao conectar ao MongoDB:",
-            error
-        );
-    });
+// A conexao sera iniciada antes do servidor HTTP.
 
 // =====================================
 // ENDPOINT INICIAL
@@ -187,16 +179,21 @@ app.use((err, req, res, next) => {
 // INICIAR SERVIDOR
 // =====================================
 
-const PORT = process.env.PORT || 3000;
+async function startServer() {
 
-const httpServer = app.listen(PORT, () => {
-    console.log(
-        `Servidor rodando na porta ${PORT}`
-    );
+    await mongoose.connect(process.env.MONGODB_URI);
+
+    console.log("MongoDB conectado");
+
+    const httpServer = app.listen(runtimeConfig.port, () => {
+        console.log("Servidor rodando na porta " + runtimeConfig.port);
+    });
+
+    attachManagementRealtime(httpServer);
+}
+
+startServer().catch(async error => {
+    console.error("Falha ao iniciar o servidor:", error.name);
+    await mongoose.disconnect().catch(() => {});
+    process.exitCode = 1;
 });
-
-// =====================================
-// COMUNICAÇÃO EM TEMPO REAL
-// =====================================
-
-attachManagementRealtime(httpServer);

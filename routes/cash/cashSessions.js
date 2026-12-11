@@ -1,3 +1,5 @@
+const { isApprovalEnvironment } = require("../../config/environment");
+
 
 const express = require("express");
 const mongoose = require("mongoose");
@@ -58,10 +60,7 @@ const {
 
 function requireTestEnvironment(req, res, next) {
     if (
-        process.env.PDV_TEST_ENABLED !== "true" ||
-
-        mongoose.connection.name !==
-            "eskimo_approval_test"
+        !isApprovalEnvironment(mongoose.connection, "PDV_TEST_ENABLED")
     ) {
         return res.status(503).json({
             message:

@@ -87,6 +87,24 @@ function buildOnlineOrderData(checkout) {
             );
         }
 
+        const unitCostInCents =
+            item.unitCostInCents ?? null;
+
+        if (
+            unitCostInCents !== null &&
+            (
+                !Number.isSafeInteger(unitCostInCents) ||
+                unitCostInCents < 0 ||
+                !Number.isSafeInteger(
+                    unitCostInCents * item.quantity
+                )
+            )
+        ) {
+            throw orderError(
+                "Custo historico do produto inconsistente"
+            );
+        }
+
         return {
 
             product: item.product,
@@ -98,6 +116,8 @@ function buildOnlineOrderData(checkout) {
             category: item.category,
 
             quantity: item.quantity,
+
+            unitCostInCents,
 
             originalUnitPrice:
                 item.originalUnitPrice,
