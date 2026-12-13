@@ -1215,3 +1215,726 @@ test("Delivery nao pode ser convertido em venda presencial", () => {
         false
     );
 });
+
+
+// =====================================
+// CONTINGENCIA OFFLINE EXPERIMENTAL
+// =====================================
+
+const {
+
+    buildExperimentalContingency,
+
+    buildContingencyAccessKey
+
+} = require("../services/fiscal/nfceContingency");
+
+function contingencyFixture() {
+
+    const basket =
+        basketFixture();
+
+    return {
+
+        basket,
+
+        context: {
+
+            environment: "homologation",
+
+            experimentalContingencyTest: true,
+
+            simulation: true,
+
+            normalTransmissionState:
+                "never_submitted",
+
+            numberState:
+                "unused_test_number",
+
+            reason: "sefaz_unavailable",
+
+            startedAt: basket.issuedAt,
+
+            justification:
+
+                "Indisponibilidade tecnica simulada da SEFAZ"
+        }
+    };
+}
+
+test("Contingencia gera NFC-e com tipo de emissao 9", () => {
+
+    const result =
+        buildExperimentalContingency(
+            contingencyFixture()
+        );
+
+    assert.equal(result.emissionType, 9);
+
+    assert.equal(result.accessKey[34], "9");
+
+    assert.match(
+
+        result.xml,
+
+        /<tpEmis>9<\/tpEmis>/
+    );
+});
+
+test("Chave de contingencia preserva numero e serie", () => {
+
+    const input =
+        contingencyFixture();
+
+    const normal =
+        buildOfflineNfceBasket(input.basket);
+
+    const contingency =
+        buildExperimentalContingency(input);
+
+    assert.equal(
+
+        contingency.accessKey.slice(0, 34),
+
+        normal.accessKey.slice(0, 34)
+    );
+
+    assert.equal(
+
+        contingency.accessKey.slice(35, 43),
+
+        normal.accessKey.slice(35, 43)
+    );
+
+    assert.equal(
+
+        contingency.accessKey[43],
+
+        calculateCheckDigit(
+            contingency.accessKey.slice(0, 43)
+        )
+    );
+
+    assert.notEqual(
+
+        normal.accessKey,
+
+        contingency.accessKey
+    );
+});
+
+test("Chave invalida nao pode gerar chave de contingencia", () => {
+
+    assert.throws(
+
+        () => buildContingencyAccessKey(
+            "0".repeat(44)
+        ),
+
+        { code: "NFCE_CONTINGENCY_KEY_INVALID" }
+    );
+});
+
+test("Data e justificativa integram XML", () => {
+
+    const input =
+        contingencyFixture();
+
+    const result =
+        buildExperimentalContingency(input);
+
+    assert.ok(
+
+        result.xml.includes(
+
+            "<dhCont>" +
+
+            input.context.startedAt +
+
+            "</dhCont>"
+        )
+    );
+
+    assert.ok(
+
+        result.xml.includes(
+
+            "<xJust>" +
+
+            input.context.justification +
+
+            "</xJust>"
+        )
+    );
+});
+
+test("Contingencia preserva produtos e valores originais", () => {
+
+    const input =
+        contingencyFixture();
+
+    const normal =
+        buildOfflineNfceBasket(input.basket);
+
+    const result =
+        buildExperimentalContingency(input);
+
+    for (const field of [
+
+        "itemCount",
+
+        "grossCents",
+
+        "discountCents",
+
+        "surchargeCents",
+
+        "totalCents",
+
+        "pisCents",
+
+        "cofinsCents",
+
+        "paidCents",
+
+        "changeCents"
+
+    ]) {
+
+        assert.equal(
+
+            result[field],
+
+            normal[field]
+        );
+    }
+
+    // Todo o conteudo posterior ao ide
+    // deve permanecer exatamente igual.
+
+    assert.equal(
+
+        result.xml.split("</ide>")[1],
+
+        normal.xml.split("</ide>")[1]
+    );
+});
+
+test("Justificativa com caracteres especiais preservada", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.justification =
+
+        "Falha simulada entre servicos A & B <teste>";
+
+    const result =
+        buildExperimentalContingency(input);
+
+    assert.match(result.xml, /&amp;/);
+
+    assert.match(result.xml, /&lt;teste&gt;/);
+});
+
+test("Justificativa insuficiente rejeitada", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.justification =
+        "Falha";
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        {
+            code:
+                "NFCE_CONTINGENCY_JUSTIFICATION_INVALID"
+        }
+    );
+});
+
+test("Data inexistente rejeitada", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.startedAt =
+        "2026-02-30T10:00:00-03:00";
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        { code: "NFCE_CONTINGENCY_DATE_INVALID" }
+    );
+});
+
+test("Entrada em contingencia posterior a emissao rejeitada", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.startedAt =
+        "2026-12-14T10:00:00-03:00";
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        { code: "NFCE_CONTINGENCY_DATE_INVALID" }
+    );
+});
+
+test("Falha de internet permite preparacao experimental", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.reason =
+        "internet_unavailable";
+
+    assert.equal(
+
+        buildExperimentalContingency(input)
+            .contingency,
+
+        true
+    );
+});
+
+for (const reason of [
+
+    "invalid_certificate",
+
+    "invalid_tax_profile",
+
+    "rejected_document",
+
+    "unknown_failure"
+
+]) {
+
+    test("Motivo nao permitido: " + reason, () => {
+
+        const input =
+            contingencyFixture();
+
+        input.context.reason =
+            reason;
+
+        assert.throws(
+
+            () => buildExperimentalContingency(input),
+
+            {
+                code:
+                    "NFCE_CONTINGENCY_REASON_INVALID"
+            }
+        );
+    });
+}
+
+for (const state of [
+
+    "authorized",
+
+    "awaiting_result",
+
+    "unknown",
+
+    "rejected"
+
+]) {
+
+    test("Transmissao anterior bloqueada: " + state, () => {
+
+        const input =
+            contingencyFixture();
+
+        input.context.normalTransmissionState =
+            state;
+
+        assert.throws(
+
+            () => buildExperimentalContingency(input),
+
+            {
+                code:
+                    "NFCE_CONTINGENCY_RECONCILIATION_REQUIRED"
+            }
+        );
+    });
+}
+
+test("Chave anterior exige reconciliacao", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.previousAccessKey =
+        "9".repeat(44);
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        {
+            code:
+                "NFCE_CONTINGENCY_RECONCILIATION_REQUIRED"
+        }
+    );
+});
+
+test("Numeracao nao verificada bloqueada", () => {
+
+    const input =
+        contingencyFixture();
+
+    delete input.context.numberState;
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        {
+            code:
+                "NFCE_CONTINGENCY_NUMBER_UNVERIFIED"
+        }
+    );
+});
+
+test("Ambiente de producao bloqueado", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.environment =
+        "production";
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        { code: "NFCE_CONTINGENCY_TEST_REQUIRED" }
+    );
+});
+
+test("Contingencia exige modo experimental explicito", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.context.experimentalContingencyTest =
+        false;
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        { code: "NFCE_CONTINGENCY_TEST_REQUIRED" }
+    );
+});
+
+test("Delivery ainda nao utiliza contingencia presencial", () => {
+
+    const input =
+        contingencyFixture();
+
+    input.basket.delivery = {};
+
+    assert.throws(
+
+        () => buildExperimentalContingency(input),
+
+        { code: "NFCE_CONTINGENCY_BASKET_INVALID" }
+    );
+});
+
+test("Alerta operacional nao equivale a prazo legal", () => {
+
+    const input =
+        contingencyFixture();
+
+    const result =
+        buildExperimentalContingency(input);
+
+    assert.equal(
+
+        Date.parse(result.operationalAlertAt) -
+
+            Date.parse(input.basket.issuedAt),
+
+        86400000
+    );
+
+    assert.equal(
+
+        result.legalDeadlineVerified,
+
+        false
+    );
+});
+
+test("Contingencia nao autoriza ou transmite NFC-e", () => {
+
+    const result =
+        buildExperimentalContingency(
+            contingencyFixture()
+        );
+
+    for (const field of [
+
+        "signed",
+
+        "schemaValidated",
+
+        "authorized",
+
+        "transmitted",
+
+        "numberReserved",
+
+        "queued",
+
+        "automaticRetry",
+
+        "emissionEnabled"
+
+    ]) {
+
+        assert.equal(result[field], false);
+    }
+});
+
+test("Preparacao em contingencia nao modifica entrada", () => {
+
+    const input =
+        contingencyFixture();
+
+    const before =
+        JSON.stringify(input);
+
+    buildExperimentalContingency(input);
+
+    assert.equal(
+
+        JSON.stringify(input),
+
+        before
+    );
+});
+
+
+// =====================================
+// INTEGRIDADE DA CONTINGENCIA
+// =====================================
+
+const {
+
+    assertContingencyXml,
+
+    convertExperimentalContingencyDraft
+
+} = require("../services/fiscal/nfceContingency");
+
+test("Cesta preparada pode integrar assinatura em contingencia", () => {
+
+    const input =
+        contingencyFixture();
+
+    const normal =
+        buildOfflineNfceBasket(input.basket);
+
+    const result =
+        convertExperimentalContingencyDraft({
+
+            original: normal,
+
+            context: input.context,
+
+            issuedAt: input.basket.issuedAt
+        });
+
+    assert.equal(
+
+        result.xml,
+
+        buildExperimentalContingency(input).xml
+    );
+
+    assert.equal(
+
+        assertContingencyXml(
+            result,
+            result.xml
+        ),
+
+        true
+    );
+});
+
+test("Conversao de documento assinado bloqueada", () => {
+
+    const input =
+        contingencyFixture();
+
+    const normal =
+        buildOfflineNfceBasket(input.basket);
+
+    normal.signed = true;
+
+    assert.throws(
+
+        () => convertExperimentalContingencyDraft({
+
+            original: normal,
+
+            context: input.context,
+
+            issuedAt: input.basket.issuedAt
+        }),
+
+        { code: "NFCE_CONTINGENCY_DOCUMENT_INVALID" }
+    );
+});
+
+test("Documento com numeracao reservada nao pode ser convertido", () => {
+
+    const input =
+        contingencyFixture();
+
+    const normal =
+        buildOfflineNfceBasket(input.basket);
+
+    normal.numberReserved = true;
+
+    assert.throws(
+
+        () => convertExperimentalContingencyDraft({
+
+            original: normal,
+
+            context: input.context,
+
+            issuedAt: input.basket.issuedAt
+        }),
+
+        { code: "NFCE_CONTINGENCY_DOCUMENT_INVALID" }
+    );
+});
+
+test("Data de emissao divergente bloqueia conversao", () => {
+
+    const input =
+        contingencyFixture();
+
+    assert.throws(
+
+        () => convertExperimentalContingencyDraft({
+
+            original:
+                buildOfflineNfceBasket(input.basket),
+
+            context: input.context,
+
+            issuedAt:
+                "2026-12-13T10:31:00-03:00"
+        }),
+
+        { code: "NFCE_CONTINGENCY_DOCUMENT_INVALID" }
+    );
+});
+
+for (const [field, from, to] of [
+
+    ["Tipo de emissao", "tpEmis", "1"],
+
+    ["Ambiente fiscal", "tpAmb", "1"],
+
+    ["Modelo fiscal", "mod", "55"],
+
+    ["Indicador presencial", "indPres", "4"],
+
+    ["Justificativa", "xJust", "JUSTIFICATIVA ALTERADA"],
+
+    ["Data de contingencia", "dhCont",
+        "2026-12-12T10:30:00-03:00"],
+
+    ["Numero fiscal", "nNF", "999"],
+
+    ["Codigo numerico", "cNF", "99999999"]
+
+]) {
+
+    test(field + " alterado bloqueia integridade", () => {
+
+        const draft =
+            buildExperimentalContingency(
+                contingencyFixture()
+            );
+
+        const xml = draft.xml.replace(
+
+            new RegExp(
+                "<" + from + ">[^<]*</" + from + ">"
+            ),
+
+            "<" + from + ">" + to + "</" + from + ">"
+        );
+
+        assert.notEqual(xml, draft.xml);
+
+        assert.throws(
+
+            () => assertContingencyXml(draft, xml),
+
+            { code: "NFCE_CONTINGENCY_XML_INTEGRITY" }
+        );
+    });
+}
+
+test("Chave de acesso divergente bloqueia integridade", () => {
+
+    const draft =
+        buildExperimentalContingency(
+            contingencyFixture()
+        );
+
+    const xml = draft.xml.replace(
+
+        draft.accessKey,
+
+        "9".repeat(44)
+    );
+
+    assert.throws(
+
+        () => assertContingencyXml(draft, xml),
+
+        { code: "NFCE_CONTINGENCY_XML_INTEGRITY" }
+    );
+});
+
+test("Contingencia nao habilita emissao real", () => {
+
+    const draft =
+        buildExperimentalContingency(
+            contingencyFixture()
+        );
+
+    draft.emissionEnabled = true;
+
+    assert.throws(
+
+        () => assertContingencyXml(
+            draft,
+            draft.xml
+        ),
+
+        { code: "NFCE_CONTINGENCY_SIGNING_INVALID" }
+    );
+});

@@ -53,6 +53,16 @@ const StoreProduct = require(
 
 require("../../models/products");
 
+const {
+
+    validateEligibility,
+
+    convertExperimentalContingencyDraft,
+
+    assertContingencyXml
+
+} = require("./nfceContingency");
+
 const WORKER_PATH = path.join(
 
     __dirname,
@@ -408,7 +418,23 @@ function createOfflineSigning({
             input.delivery !== undefined ||
             input.experimentalDeliveryTest !== undefined;
 
+        const contingencyRequested =
+            input.contingencyContext !== undefined;
+
+        if (contingencyRequested) {
+
+            if (!basket || deliveryRequested) {
+
+                fail("NFCE_CONTINGENCY_BASKET_INVALID");
+            }
+
+            validateEligibility(
+                input.contingencyContext
+            );
+        }
+
         if (
+
             deliveryRequested &&
             (
                 !basket ||
@@ -470,7 +496,8 @@ function createOfflineSigning({
 
                 if (basket) {
 
-                    return prepareOfflineNfceBasket({
+                    const prepared =
+                        prepareOfflineNfceBasket({
 
                         storeId,
 
@@ -506,6 +533,21 @@ function createOfflineSigning({
 
                         payments: input.payments
                     });
+
+                    if (contingencyRequested) {
+
+                        return convertExperimentalContingencyDraft({
+
+                            original: prepared,
+
+                            context:
+                                input.contingencyContext,
+
+                            issuedAt: input.issuedAt
+                        });
+                    }
+
+                    return prepared;
                 }
 
                 return prepareOfflineNfceDraft({
@@ -637,6 +679,16 @@ function createOfflineSigning({
                 fail("NFCE_SIGNING_PAYMENTS_MISMATCH");
             }
 
+            if (contingencyRequested) {
+
+                assertContingencyXml(
+
+                    draft,
+
+                    signedXml
+                );
+            }
+
             const after = await contextReader(
 
                 storeId,
@@ -700,6 +752,40 @@ function createOfflineSigning({
 
                         fiscalProfile: draft.fiscalProfile
                     }),
+
+                ...(contingencyRequested
+
+                    ? {
+
+                        contingency: true,
+
+                        emissionType: 9,
+
+                        simulation: true,
+
+                        contingencyIssuedAt:
+                            draft.contingencyIssuedAt,
+
+                        contingencyStartedAt:
+                            draft.contingencyStartedAt,
+
+                        contingencyReason:
+                            draft.contingencyReason,
+
+                        contingencyJustification:
+                            draft.contingencyJustification,
+
+                        operationalAlertAt:
+                            draft.operationalAlertAt,
+
+                        legalDeadlineVerified: false,
+
+                        queued: false,
+
+                        automaticRetry: false
+                    }
+
+                    : {}),
 
                 ...(input.returnArtifact === true
 

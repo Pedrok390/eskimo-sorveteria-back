@@ -26,6 +26,10 @@ const {
     formatMoney
 } = require("./nfceDraft");
 
+const {
+    assertContingencyXml
+} = require("./nfceContingency");
+
 const ROOT = "C:\\Eskimo\\Fiscal\\ACBr";
 
 // =====================================
@@ -131,6 +135,47 @@ function validateSigningInput(input) {
         !Number.isSafeInteger(draft.totalCents) ||
 
         draft.totalCents <= 0
+
+    ) {
+
+        fail("NFCE_SIGNING_DRAFT_INVALID");
+    }
+
+    if (
+
+        draft.contingency === true ||
+
+        draft.emissionType === 9 ||
+
+        draft.accessKey[34] === "9"
+
+    ) {
+
+        assertContingencyXml(
+
+            draft,
+
+            draft.xml
+        );
+
+        if (
+
+            crypto.createHash("sha256")
+
+                .update(draft.xml, "utf8")
+
+                .digest("hex") !== draft.xmlHash
+
+        ) {
+
+            fail("NFCE_CONTINGENCY_XML_INTEGRITY");
+        }
+
+    } else if (
+
+        draft.accessKey[34] !== "1" ||
+
+        /<tpEmis>9<\/tpEmis>/.test(draft.xml)
 
     ) {
 
@@ -363,6 +408,50 @@ function executeSigning(input) {
             paths.schemaDirectory
         );
 
+        phase = "emission_configuration";
+
+        const contingency =
+            input.draft.contingency === true;
+
+        const emissionMode =
+            contingency ? "8" : "0";
+
+        if (contingency) {
+
+            if (
+
+                acbr.configGravarValor(
+
+                    "NFe",
+
+                    "FormaEmissao",
+
+                    emissionMode
+
+                ) !== 0
+
+            ) {
+
+                fail("NFCE_CONTINGENCY_ACBR_CONFIGURATION");
+            }
+        }
+
+        if (
+
+            String(
+
+                acbr.configLerValor(
+                    "NFe",
+                    "FormaEmissao"
+                )
+
+            ).trim() !== emissionMode
+
+        ) {
+
+            fail("NFCE_SIGNING_ENVIRONMENT_MISMATCH");
+        }
+
         phase = "certificate";
 
         if (
@@ -476,6 +565,16 @@ function executeSigning(input) {
 
         const inspected =
             inspectSignedDocument(xml, input);
+
+        if (contingency) {
+
+            assertContingencyXml(
+
+                input.draft,
+
+                xml
+            );
+        }
 
         result = {
 

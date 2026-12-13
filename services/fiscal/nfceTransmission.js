@@ -87,9 +87,24 @@ function createTransmissionService({
 
     transport,
 
-    simulation = false
+    simulation = false,
+
+    experimentalContingencyTest = false,
+
+    contingencyScenario
 
 }) {
+
+    if (experimentalContingencyTest === true) {
+
+        if (simulation !== true || transport !== undefined) {
+
+            fail("NFCE_CONTINGENCY_SIMULATION_REQUIRED");
+        }
+
+        transport = require("./nfceContingencySimulator")
+            .createContingencySimulator(contingencyScenario);
+    }
 
     function guard() {
 
@@ -104,6 +119,29 @@ function createTransmissionService({
         ) {
 
             fail("FISCAL_APPROVAL_ENVIRONMENT_REQUIRED");
+        }
+
+        if (experimentalContingencyTest === true) {
+
+            const match = documentModel.collection.name.match(
+
+                /^nfce_pdv_document_test_([a-f0-9]{24})$/
+
+            );
+
+            if (
+
+                simulation !== true ||
+
+                !match ||
+
+                attemptModel.collection.name !==
+                    "nfce_transmission_test_" + match[1]
+
+            ) {
+
+                fail("NFCE_CONTINGENCY_SIMULATION_COLLECTION_INVALID");
+            }
         }
 
         // Simulacao nunca utiliza a colecao
@@ -227,6 +265,10 @@ function createTransmissionService({
         if (
             !document ||
             document.status !== "signed_offline" ||
+
+            document.accessKey?.[34] !==
+
+                (experimentalContingencyTest === true ? "9" : "1") ||
             document.environment !== "homologation" ||
             document.documentModel !== 65 ||
             document.signatureVerified !== true ||
@@ -309,21 +351,37 @@ function createTransmissionService({
 
         guard();
 
+        const { document, expected } =
+            await readExpected(storeId, documentId);
+
         const existing =
             await attemptModel.findOne({
 
                 store: storeId,
 
                 documentId
+
             }).lean();
 
         if (existing) {
 
+            if (
+
+                existing.accessKey !== document.accessKey ||
+
+                existing.xmlHash !== document.xmlHash ||
+
+                existing.simulation !== simulation ||
+
+                existing.environment !== "homologation"
+
+            ) {
+
+                fail("NFCE_TRANSMISSION_DOCUMENT_CONFLICT");
+            }
+
             return serialize(existing);
         }
-
-        const { document, expected } =
-            await readExpected(storeId, documentId);
 
         guard();
 
@@ -517,6 +575,20 @@ function createTransmissionService({
             fail("NFCE_TRANSMISSION_ATTEMPT_INVALID");
         }
 
+        const { document, expected } =
+            await readExpected(storeId, documentId);
+
+        if (
+
+            attempt.accessKey !== expected.accessKey ||
+
+            attempt.xmlHash !== document.xmlHash
+
+        ) {
+
+            fail("NFCE_TRANSMISSION_DOCUMENT_CONFLICT");
+        }
+
         if (attempt.status === "authorized") {
 
             return serialize(attempt);
@@ -567,20 +639,6 @@ function createTransmissionService({
         ) {
 
             fail("NFCE_CONSULT_TRANSPORT_INVALID");
-        }
-
-        const { document, expected } =
-            await readExpected(storeId, documentId);
-
-        if (
-
-            attempt.accessKey !== expected.accessKey ||
-
-            attempt.xmlHash !== document.xmlHash
-
-        ) {
-
-            fail("NFCE_TRANSMISSION_DOCUMENT_CONFLICT");
         }
 
         const previousStatus = attempt.status;

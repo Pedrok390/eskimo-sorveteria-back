@@ -88,7 +88,9 @@ function createNfceArchive({
 
         operationHash,
 
-        document
+        document,
+
+        experimentalContingencyTest = false
 
     }) {
 
@@ -139,6 +141,37 @@ function createNfceArchive({
 
         const key = document.accessKey || "";
 
+        const contingency =
+            experimentalContingencyTest === true;
+
+        if (contingency) {
+
+            const match =
+                model.collection.name.match(
+                    /^nfce_pdv_document_test_([a-f0-9]{24})$/
+                );
+
+            if (
+
+                !match ||
+
+                reservationModel.collection.name !==
+                    "nfce_pdv_reservation_test_" + match[1]
+
+            ) {
+
+                fail("NFCE_PDV_EXPERIMENTAL_COLLECTION_REQUIRED");
+            }
+
+            require("./nfceContingency")
+                .assertContingencyXml(
+
+                    document,
+
+                    document.signedXml
+                );
+        }
+
         if (
 
             !/^\d{44}$/.test(key) ||
@@ -153,7 +186,8 @@ function createNfceArchive({
 
             Number(key.slice(25, 34)) !== reservation.number ||
 
-            key.slice(34, 35) !== "1"
+            key.slice(34, 35) !==
+                (contingency ? "9" : "1")
 
         ) {
 
@@ -164,6 +198,17 @@ function createNfceArchive({
 
         const integrity =
             verifySignedXml(document);
+
+        if (
+
+            contingency &&
+
+            integrity.qrCodePresent !== true
+
+        ) {
+
+            fail("NFCE_CONTINGENCY_QRCODE_REQUIRED");
+        }
 
         guard();
 

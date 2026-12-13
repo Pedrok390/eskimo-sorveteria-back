@@ -37,6 +37,20 @@ const {
     paymentSummary
 } = require("./nfceBasketIntegrity");
 
+const {
+
+    normalizeContingencyRequest,
+
+    assertBindingMode,
+
+    bindingOperationHash,
+
+    buildQueueSummary,
+
+    verifyArchivedContingency
+
+} = require("./nfceContingencyQueue");
+
 function fail(code) {
 
     throw Object.assign(
@@ -161,7 +175,11 @@ function createPdvFiscalPreparation({
     // RECUPERAR OU CRIAR VINCULO UNICO
     // =====================================
 
-    async function getBinding(sale, issuerCnpj) {
+    async function getBinding(
+        sale,
+        issuerCnpj,
+        contingency
+    ) {
 
         const filter = {
 
@@ -171,13 +189,20 @@ function createPdvFiscalPreparation({
         };
 
         let binding =
-            await bindingModel.findOne(filter).lean();
+            await bindingModel.findOne(filter)
+                .select("+contingencyContext")
+                .lean();
 
         if (!binding) {
 
             guard();
 
             try {
+
+                const issuedAt =
+                    new Date(Date.now() - 10800000)
+                        .toISOString()
+                        .slice(0, 19) + "-03:00";
 
                 const created = await bindingModel.create({
 
@@ -192,10 +217,23 @@ function createPdvFiscalPreparation({
 
                     operationId: crypto.randomUUID(),
 
-                    issuedAt:
-                        new Date(Date.now() - 10800000)
-                            .toISOString()
-                            .slice(0, 19) + "-03:00",
+                    issuedAt,
+
+                    emissionType:
+                        contingency ? 9 : 1,
+
+                    contingencyContext:
+
+                        contingency
+
+                            ? {
+
+                                ...contingency,
+
+                                startedAt: issuedAt
+                            }
+
+                            : null,
 
                     numericCode: String(
                         crypto.randomInt(10000000, 100000000)
@@ -217,7 +255,9 @@ function createPdvFiscalPreparation({
                 if (error.code !== 11000) throw error;
 
                 binding =
-                    await bindingModel.findOne(filter).lean();
+                    await bindingModel.findOne(filter)
+                .select("+contingencyContext")
+                .lean();
             }
         }
 
@@ -242,6 +282,13 @@ function createPdvFiscalPreparation({
 
             fail("NFCE_PDV_BINDING_CONFLICT");
         }
+
+        assertBindingMode(
+
+            binding,
+
+            contingency
+        );
 
         return binding;
     }
@@ -276,12 +323,25 @@ function createPdvFiscalPreparation({
     // PREPARAR DOCUMENTO FISCAL
     // =====================================
 
-    async function prepare({ storeId, saleId }) {
+    async function prepare({
+
+        storeId,
+
+        saleId,
+
+        contingencyRequest
+
+    }) {
 
         guard();
 
         storeId = identifier(storeId);
         saleId = identifier(saleId);
+
+        const contingency =
+            normalizeContingencyRequest(
+                contingencyRequest
+            );
 
         await ensureIndexes();
 
@@ -302,28 +362,16 @@ function createPdvFiscalPreparation({
         }
 
         const binding = await getBinding(
+
             sale,
-            issuer.cnpj
+
+            issuer.cnpj,
+
+            contingency
         );
 
-        const operationHash = crypto
-            .createHash("sha256")
-            .update(JSON.stringify({
-
-                operationId: binding.operationId,
-
-                saleSnapshotHash:
-                    binding.saleSnapshotHash,
-
-                issuerCnpj: binding.issuerCnpj,
-
-                issuedAt: binding.issuedAt,
-
-                numericCode: binding.numericCode,
-
-                series: binding.series
-            }))
-            .digest("hex");
+        const operationHash =
+            bindingOperationHash(binding);
 
         const reserve = createMongoNumberingService({
 
@@ -385,6 +433,23 @@ function createPdvFiscalPreparation({
 
                 replayed,
 
+                ...(contingency
+
+                    ? {
+
+                        contingency: true,
+
+                        emissionType: 9,
+
+                        queued: true,
+
+                        status: "pending_transmission",
+
+                        automaticRetry: false
+                    }
+
+                    : {}),
+
                 experimental: true,
 
                 authorized: false,
@@ -430,6 +495,37 @@ function createPdvFiscalPreparation({
             ) {
 
                 fail("NFCE_PDV_DOCUMENT_CONFLICT");
+            }
+
+            if (
+
+                existing.accessKey?.[34] !==
+                    (contingency ? "9" : "1")
+
+            ) {
+
+                fail("NFCE_PDV_EMISSION_MODE_CONFLICT");
+            }
+
+            if (contingency) {
+
+                const persistedReservation =
+                    await reservationModel.findOne({
+
+                        _id: reservation.reservationId,
+
+                        store: storeId
+
+                    }).lean();
+
+                verifyArchivedContingency(
+
+                    binding,
+
+                    persistedReservation,
+
+                    existing
+                );
             }
 
             verifySignedXml({
@@ -496,7 +592,17 @@ function createPdvFiscalPreparation({
 
             recipientCpf: sale.recipientCpf,
 
-            payments: sale.payments
+            payments: sale.payments,
+
+            ...(contingency
+
+                ? {
+
+                    contingencyContext:
+                        binding.contingencyContext
+                }
+
+                : {})
         });
 
         if (
@@ -566,7 +672,10 @@ function createPdvFiscalPreparation({
 
             operationHash,
 
-            document
+            document,
+
+            experimentalContingencyTest:
+                Boolean(contingency)
         });
 
         await assertCurrentSale(sale);
@@ -574,8 +683,78 @@ function createPdvFiscalPreparation({
         return serialize(archived, false);
     }
 
+    async function getQueueSummary({
+
+        storeId,
+
+        saleId
+
+    }) {
+
+        guard();
+
+        storeId = identifier(storeId);
+
+        saleId = identifier(saleId);
+
+        const binding =
+            await bindingModel.findOne({
+
+                store: storeId,
+
+                saleId
+
+            }).select("+contingencyContext").lean();
+
+        if (
+
+            !binding ||
+
+            binding.emissionType !== 9
+
+        ) {
+
+            return null;
+        }
+
+        const reservation =
+            await reservationModel.findOne({
+
+                store: storeId,
+
+                operationId: binding.operationId
+
+            }).lean();
+
+        const document = reservation
+
+            ? await documentModel.findOne({
+
+                store: storeId,
+
+                reservationId: reservation._id
+
+            }).lean()
+
+            : null;
+
+        guard();
+
+        return buildQueueSummary(
+
+            binding,
+
+            reservation,
+
+            document
+        );
+    }
+
     return Object.freeze({
-        prepare
+
+        prepare,
+
+        getQueueSummary
     });
 }
 

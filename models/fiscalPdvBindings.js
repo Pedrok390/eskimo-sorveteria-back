@@ -71,6 +71,28 @@ const schema = new mongoose.Schema({
         immutable: true
     },
 
+    emissionType: {
+
+        type: Number,
+
+        enum: [1, 9],
+
+        default: 1,
+
+        immutable: true
+    },
+
+    contingencyContext: {
+
+        type: mongoose.Schema.Types.Mixed,
+
+        default: null,
+
+        immutable: true,
+
+        select: false
+    },
+
     experimental: {
         type: Boolean,
         required: true,
