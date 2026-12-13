@@ -192,7 +192,9 @@ function validateStartup(
         "PDV_TEST_ENABLED",
         "FISCAL_CERTIFICATE_TEST_ENABLED",
         "FACTORY_ORDER_EMAIL_ENABLED",
-        "FACTORY_ORDER_EMAIL_STATUS_ENABLED"
+        "FACTORY_ORDER_EMAIL_STATUS_ENABLED",
+
+        "EMPLOYEE_EMAIL_ENABLED"
     ];
 
     for (const flag of flags) {

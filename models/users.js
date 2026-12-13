@@ -33,6 +33,129 @@ const userSchema = new mongoose.Schema(
       index: true
     },
 
+    temporaryPasswordFormat: {
+      type: String,
+      enum: [
+        "legacy",
+        "numeric_v1",
+        "recovery_verified"
+      ],
+      default: "legacy",
+      select: false
+    },
+
+    temporaryPasswordAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+      select: false
+    },
+
+    passwordRecovery: {
+      type: new mongoose.Schema({
+        id: String,
+        hash: String,
+        status: {
+          type: String,
+          enum: ["sending", "sent", "failed"]
+        },
+        attempts: {
+          type: Number,
+          default: 0
+        },
+        expiresAt: Date
+      }, {
+        _id: false
+      }),
+      default: null,
+      select: false
+    },
+
+    recoveryRequestVersion: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+
+    recoveryWindowStartedAt: {
+      type: Date,
+      default: null,
+      select: false
+    },
+
+    recoveryRequestCount: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+
+    recoveryLastRequestedAt: {
+      type: Date,
+      default: null,
+      select: false
+    },
+
+    invitationStatus: {
+
+      type: String,
+
+      enum: [
+
+        "not_required",
+
+        "sending",
+
+        "sent",
+
+        "failed"
+      ],
+
+      default: "not_required"
+
+    },
+
+    mustChangePassword: {
+
+      type: Boolean,
+
+      default: false
+
+    },
+
+    temporaryPasswordExpiresAt: {
+
+      type: Date,
+
+      default: null,
+
+      select: false
+
+    },
+
+    temporaryPasswordIssuedAt: {
+
+      type: Date,
+
+      default: null,
+
+      select: false
+
+    },
+
+    authVersion: {
+
+      type: Number,
+
+      default: 0,
+
+      min: 0,
+
+      validate: Number.isSafeInteger,
+
+      select: false
+
+    },
+
     active: {
       type: Boolean,
       default: true

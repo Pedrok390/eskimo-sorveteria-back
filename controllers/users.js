@@ -48,39 +48,15 @@ module.exports.createEmployee = async (req, res, next) => {
     next(error);
   }
 };
-module.exports.login = async (req, res, next) => {
-    const { email, password } = req.body;
+const managementAuthentication =
+    require("./managementAuthentication");
 
-    return User.findUserByCredentials(email, password)
-      .then((user) => {
-        const token = jwt.sign(
-        { _id: user._id, role: user.role },
-        process.env.JWT_SECRET,
-        { expiresIn: "7d" }
-      );
+module.exports.login =
+    managementAuthentication.login;
 
-      res.send({token});
-    })
-    .catch((e) => {
-      console.log("ERRO LOGIN:", e);
-      const err = new Error("Credenciais inválidas");
-      err.statusCode = 401;
-      return next(err);
-    });
-};
-module.exports.getCurrentUser = (req, res, next) => {
-  User.findById(req.user._id)
-    .then((user) => {
-      if (!user) {
-        return res.status(404).send({
-          message: "Usuário não encontrado"
-        });
-      }
+module.exports.getCurrentUser =
+    managementAuthentication.getCurrentUser;
 
-      return res.send(user);
-    })
-    .catch(next);
-};
 module.exports.getEmployees = (req, res, next) => {
   User.find({
     role: "employee"

@@ -4,6 +4,14 @@ const { Server } = require("socket.io");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 
+const {
+
+    sessionAllowed,
+
+    socketSessionAllowed
+
+} = require("../services/auth/managementSession");
+
 const User = require("../models/users");
 const Store = require("../models/stores");
 
@@ -24,6 +32,8 @@ const CACHE_COLLECTIONS = {
 };
 
 const WATCHED_COLLECTIONS = [
+
+    User.collection.name,
     "orders",
     "deliveries",
     "cashsessions",
@@ -65,10 +75,20 @@ async function authenticateSocket(socket, next) {
     let payload;
 
     try {
-        payload = jwt.verify(token, process.env.JWT_SECRET);
+        payload = jwt.verify(
+
+            token,
+
+            process.env.JWT_SECRET,
+
+            { algorithms: ["HS256"] }
+        );
 
         if (
-            payload.type === "customer" ||
+            (
+                payload.type !== undefined &&
+                payload.type !== "management"
+            ) ||
             !["owner", "employee"].includes(payload.role) ||
             !mongoose.isValidObjectId(payload._id) ||
             !Number.isFinite(payload.exp)
@@ -89,13 +109,11 @@ async function authenticateSocket(socket, next) {
             _id: payload._id,
             active: true
         })
-            .select("_id role store")
+            .select("_id role store active mustChangePassword +authVersion")
             .lean();
 
         if (
-            !user ||
-            user.role !== payload.role ||
-            !["owner", "employee"].includes(user.role)
+            !sessionAllowed(user, payload)
         ) {
             return next(
                 authError("Acesso não autorizado", "AUTH_DENIED")
@@ -138,6 +156,9 @@ async function authenticateSocket(socket, next) {
 
         socket.data.userId = String(user._id);
         socket.data.role = user.role;
+
+        socket.data.authVersion =
+            payload.authVersion ?? 0;
 
         socket.data.storeIds = stores.map(
             store => String(store._id)
@@ -324,6 +345,36 @@ function attachManagementRealtime(httpServer) {
     // =====================================
 
     function publishChange(change) {
+
+        // Alteracoes de usuarios nunca sao
+        // distribuidas como eventos de loja.
+
+        if (change.ns?.coll === User.collection.name) {
+
+            const userId =
+                change.documentKey?._id ||
+                change.fullDocument?._id;
+
+            if (!userId) return;
+
+            for (const socket of management.sockets.values()) {
+
+                if (
+                    socket.data.userId === String(userId) &&
+
+                    !socketSessionAllowed(
+                        change.fullDocument,
+                        socket.data
+                    )
+                ) {
+
+                    socket.disconnect();
+                }
+            }
+
+            return;
+        }
+
         if (publishCacheChange(change)) {
             return;
         }
@@ -422,7 +473,17 @@ function attachManagementRealtime(httpServer) {
                                 "fullDocument._id": 1,
                                 "fullDocument.store": 1,
                                 "fullDocument.channel": 1,
-                                "fullDocument.cashRegister": 1
+                                "fullDocument.cashRegister": 1,
+
+                                "fullDocument.active": 1,
+
+                                "fullDocument.role": 1,
+
+                                "fullDocument.authVersion": 1,
+
+                                "fullDocument.mustChangePassword": 1,
+
+                                "documentKey._id": 1
                             }
                         }
                     ],

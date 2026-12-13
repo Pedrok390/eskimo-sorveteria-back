@@ -1,53 +1,129 @@
-const jwt = require("jsonwebtoken");
 
-module.exports = (req, res, next) => {
-  const { authorization } = req.headers;
+"use strict";
 
-  if (
-    !authorization ||
-    !authorization.startsWith("Bearer ")
-  ) {
-    return res.status(401).send({
-      message: "Autorização necessária"
-    });
-  }
+const mongoose = require("mongoose");
 
-  const token = authorization.replace(
-    "Bearer ",
-    ""
-  );
+const User = require("../models/users");
 
-  try {
-    const payload = jwt.verify(
-      token,
-      process.env.JWT_SECRET
-    );
+const {
 
-    if (payload.type === "customer") {
-      return res.status(403).send({
-        message:
-          "Acesso permitido apenas para funcionários"
-      });
-    }
+    readToken,
 
-    if (
-      !["owner", "employee"].includes(
-        payload.role
-      )
-    ) {
-      return res.status(403).send({
-        message:
-          "Usuário sem permissão"
-      });
-    }
+    sessionAllowed
 
-    req.user = payload;
+} = require("../services/auth/managementSession");
 
-    return next();
+function createManagementAuth({
 
-  } catch (error) {
-    return res.status(401).send({
-      message: "Token inválido"
-    });
-  }
-};
+    purpose = "management",
+
+    userModel = User
+
+} = {}) {
+
+    return async (req, res, next) => {
+
+        let payload;
+
+        try {
+
+            payload = readToken(
+                req.headers.authorization
+            );
+
+        } catch {
+
+            return res.status(401).send({
+
+                message: "Token invalido ou expirado"
+            });
+        }
+
+        if (
+
+            !payload ||
+
+            !mongoose.isValidObjectId(payload._id) ||
+
+            !["owner", "employee"].includes(payload.role) ||
+
+            (
+
+                purpose === "management" &&
+
+                payload.type !== undefined &&
+
+                payload.type !== "management"
+            ) ||
+
+            (
+
+                purpose === "password_change" &&
+
+                payload.type !== "management_password_change"
+            )
+
+        ) {
+
+            return res.status(403).send({
+
+                code: "MANAGEMENT_ACCESS_DENIED",
+
+                message: "Acesso nao autorizado"
+            });
+        }
+
+        try {
+
+            const user = await userModel.findById(
+
+                payload._id
+
+            ).select(
+
+                "+authVersion +temporaryPasswordExpiresAt"
+            );
+
+            if (!sessionAllowed(user, payload, purpose)) {
+
+                return res.status(403).send({
+
+                    code:
+
+                        user?.mustChangePassword === true
+
+                            ? "PASSWORD_CHANGE_REQUIRED"
+
+                            : "MANAGEMENT_ACCESS_DENIED",
+
+                    message:
+                        "Acesso nao autorizado"
+                });
+            }
+
+            req.user = {
+
+                ...payload,
+
+                role: user.role
+            };
+
+            req.authenticatedUser = user;
+
+            return next();
+
+        } catch {
+
+            return res.status(503).send({
+
+                message:
+                    "Servico de autenticacao indisponivel"
+            });
+        }
+    };
+}
+
+module.exports = createManagementAuth();
+
+module.exports.createManagementAuth =
+    createManagementAuth;
