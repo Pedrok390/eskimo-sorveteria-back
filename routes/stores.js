@@ -253,4 +253,23 @@ router.use(
     require("./fiscalProducts")
 );
 
+// =====================================
+// VERIFICACOES FISCAIS
+// =====================================
+
+router.use(
+
+    "/:storeId/fiscal-verification",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    requireFiscalTestEnvironment,
+
+    require("./fiscalVerification")
+);
+
 module.exports = router;

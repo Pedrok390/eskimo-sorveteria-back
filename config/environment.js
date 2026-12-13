@@ -42,13 +42,58 @@ function isApprovalDatabaseName(name, env = process.env) {
     );
 }
 
+
+// =====================================
+// CONFIGURACAO FISCAL DE APROVACAO
+// =====================================
+
+const FISCAL_APPROVAL_DATABASE =
+    "eskimo_approval_test";
+
+const FISCAL_APPROVAL_URI =
+    "mongodb://127.0.0.1:27017/eskimo_approval_test";
+
+function isFiscalApprovalConfiguration(
+    env = process.env
+) {
+
+    return Boolean(
+
+        env &&
+
+        env.NODE_ENV === "development" &&
+
+        env.FISCAL_CERTIFICATE_TEST_ENABLED === "true" &&
+
+        env.APPROVAL_DATABASE ===
+            FISCAL_APPROVAL_DATABASE &&
+
+        env.MONGODB_URI ===
+            FISCAL_APPROVAL_URI &&
+
+        env.NODE_TLS_REJECT_UNAUTHORIZED !== "0"
+    );
+}
+
 function isApprovalEnvironment(
     connection,
     flag = "PDV_TEST_ENABLED",
     env = process.env
 ) {
 
+    if (
+
+        flag === "FISCAL_CERTIFICATE_TEST_ENABLED" &&
+
+        !isFiscalApprovalConfiguration(env)
+
+    ) {
+
+        return false;
+    }
+
     return Boolean(
+
         !isProduction(env) &&
         isEnabled(flag, env) &&
         connection?.readyState === 1 &&
@@ -170,6 +215,22 @@ function validateStartup(
         );
     }
 
+    if (
+
+        isEnabled(
+            "FISCAL_CERTIFICATE_TEST_ENABLED",
+            env
+        ) &&
+
+        !isFiscalApprovalConfiguration(env)
+
+    ) {
+
+        throw new Error(
+            "Configuracao fiscal de aprovacao invalida"
+        );
+    }
+
     if (testEnabled && !getApprovalDatabase(env)) {
         throw new Error(
             "APPROVAL_DATABASE deve identificar um banco de teste"
@@ -242,6 +303,8 @@ function validateStartup(
 }
 
 module.exports = {
+
+    isFiscalApprovalConfiguration,
     isEnabled,
     isProduction,
     getApprovalDatabase,
