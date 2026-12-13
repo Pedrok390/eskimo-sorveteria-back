@@ -210,6 +210,10 @@ async function verifyAccess(
 // VALIDAR VENDA ORIGINAL
 // =====================================
 
+const {
+    buildFiscalCancellationStatus
+} = require("../services/fiscal/nfceCancellationStatus");
+
 function validateSale(order, sale) {
     if (
         !order ||
@@ -237,8 +241,11 @@ function validateSale(order, sale) {
     }
 
     if (
-        order.fiscalDocument?.issued !== false ||
-        order.fiscalDocument?.number
+
+        buildFiscalCancellationStatus(
+            order.fiscalDocument
+        ).requiresFiscalReview
+
     ) {
         fail(
             "Vendas com documento fiscal emitido ou situação fiscal desconhecida exigem tratamento específico.",
@@ -978,10 +985,14 @@ async function cancelPdvSale(req, res) {
                     // =====================================
 
                     const order =
+
                         await Order.findOne({
+
                             _id: orderId,
+
                             store: storeId
-                        }).session(session);
+
+                        }).session(session).lean();
 
                     if (!order) {
                         fail(

@@ -1159,6 +1159,10 @@ async function getSalesHistory(req, res) {
 // CONSULTAR UMA VENDA ESPECÍFICA
 // =====================================
 
+const {
+    buildFiscalCancellationStatus
+} = require("../services/fiscal/nfceCancellationStatus");
+
 async function getSaleHistoryDetails(req, res) {
     res.set("Cache-Control", "no-store");
 
@@ -1195,12 +1199,42 @@ async function getSaleHistoryDetails(req, res) {
                 req.store._id
             );
 
+        const details = serializeDetails(
+
+            order,
+
+            related,
+
+            cancellation
+        );
+
+        const issued =
+            order.fiscalDocument?.issued;
+
+        details.fiscal = {
+
+            ...details.fiscal,
+
+            issued:
+
+                typeof issued === "boolean"
+
+                    ? issued
+
+                    : null
+        };
+
+        details.fiscalCancellation =
+            buildFiscalCancellationStatus(
+
+                order.fiscalDocument,
+
+                req.currentUser?.role
+            );
+
         return res.json({
-            sale: serializeDetails(
-                order,
-                related,
-                cancellation
-            )
+
+            sale: details
         });
 
     } catch (error) {
