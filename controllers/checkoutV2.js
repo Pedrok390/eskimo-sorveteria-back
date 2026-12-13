@@ -50,6 +50,18 @@ function handleCheckoutError(
         });
     }
 
+    if (error.code === "ONLINE_STORE_CLOSED") {
+
+        return res.status(409).send({
+
+            code: error.code,
+
+            message: error.message,
+
+            reason: error.reason
+        });
+    }
+
     const status =
         Number(error.statusCode);
 

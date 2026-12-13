@@ -5,6 +5,11 @@ const { createHmac } = require("node:crypto");
 const Checkout = require("../../models/checkouts");
 const Store = require("../../models/stores");
 
+const {
+    assertOnlineCheckoutAllowed,
+    confirmOnlineCheckoutAllowed
+} = require("../stores/onlineCheckoutAccess");
+
 const calculateCart = require(
     "../../utils/calculateCart"
 );
@@ -342,6 +347,8 @@ async function prepareOnlineCheckout({
         );
     }
 
+    assertOnlineCheckoutAllowed(store);
+
     if (
         store.onlineOrderSettings
             ?.paymentMethods
@@ -495,6 +502,8 @@ async function prepareOnlineCheckout({
     }
 
     // CRIAR CHECKOUT
+
+    await confirmOnlineCheckoutAllowed(storeId);
 
     try {
 

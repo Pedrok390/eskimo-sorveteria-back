@@ -19,6 +19,16 @@ const {
 } = require("../controllers/catalog");
 
 const {
+
+    getOnlineHours,
+
+    updateOnlineHours,
+
+    getPublicOnlineStatus
+
+} = require("../controllers/onlineHours");
+
+const {
     getFiscalSettings,
     updateFiscalSettings
 } = require("../controllers/fiscalSettings");
@@ -270,6 +280,43 @@ router.use(
     requireFiscalTestEnvironment,
 
     require("./fiscalVerification")
+);
+
+// =====================================
+// HORARIOS DA LOJA ONLINE
+// =====================================
+
+router.get(
+
+    "/:storeId/online-status",
+
+    getPublicOnlineStatus
+);
+
+router.get(
+
+    "/:storeId/online-hours",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    getOnlineHours
+);
+
+router.put(
+
+    "/:storeId/online-hours",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    updateOnlineHours
 );
 
 module.exports = router;

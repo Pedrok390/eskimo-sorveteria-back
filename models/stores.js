@@ -1,6 +1,10 @@
 
 const mongoose = require("mongoose");
 
+const {
+    normalizeOnlineHours
+} = require("../services/stores/onlineHours");
+
 const storeSchema = new mongoose.Schema(
     {
         name: {
@@ -110,6 +114,45 @@ const storeSchema = new mongoose.Schema(
         // =====================================
         // CONFIGURAÇÕES DE PEDIDOS ONLINE
         // =====================================
+
+        onlineHours: {
+
+            type: mongoose.Schema.Types.Mixed,
+
+            default: null,
+
+            validate: {
+
+                validator(value) {
+
+                    if (value === null) return true;
+
+                    try {
+
+                        normalizeOnlineHours(value);
+
+                        return true;
+
+                    } catch {
+
+                        return false;
+                    }
+                },
+
+                message: "Horario online invalido"
+            }
+        },
+
+        onlineHoursRevision: {
+
+            type: Number,
+
+            default: 0,
+
+            min: 0,
+
+            validate: Number.isSafeInteger
+        },
 
         onlineOrderSettings: {
             serviceFee: {

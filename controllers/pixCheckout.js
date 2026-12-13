@@ -3,6 +3,11 @@ const mongoose = require("mongoose");
 const { createHmac } = require("node:crypto");
 
 const Store = require("../models/stores");
+
+const {
+    assertOnlineCheckoutAllowed,
+    confirmOnlineCheckoutAllowed
+} = require("../services/stores/onlineCheckoutAccess");
 const PixCheckout = require("../models/pixCheckouts");
 const calculateCart = require("../utils/calculateCart");
 const {
@@ -217,6 +222,8 @@ module.exports.createPixCheckout = async (
             });
         }
 
+        assertOnlineCheckoutAllowed(store);
+
         if (
             store.onlineOrderSettings
                 ?.paymentMethods
@@ -347,9 +354,12 @@ module.exports.createPixCheckout = async (
         // CRIAR REGISTRO PERSISTENTE
         // =================================
 
+        await confirmOnlineCheckoutAllowed(storeId);
+
         let checkout;
 
         try {
+
             checkout = await PixCheckout.create({
                 client: req.client._id,
                 store: storeId,
@@ -490,6 +500,19 @@ module.exports.createPixCheckout = async (
         }
 
     } catch (error) {
+
+        if (error.code === "ONLINE_STORE_CLOSED") {
+
+            return res.status(409).send({
+
+                code: error.code,
+
+                message: error.message,
+
+                reason: error.reason
+            });
+        }
+
         next(error);
     }
 };

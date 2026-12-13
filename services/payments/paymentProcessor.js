@@ -2,6 +2,10 @@
 const mongoose = require("mongoose");
 
 const Order = require("../../models/orders");
+
+const {
+    confirmOnlineCheckoutAllowed
+} = require("../stores/onlineCheckoutAccess");
 const Payment = require("../../models/payments");
 const PaymentAttempt = require("../../models/paymentAttempts");
 
@@ -241,6 +245,8 @@ async function processIntegratedPayment({
     }
 
     // REGISTRAR INÍCIO DO ENVIO
+
+    await confirmOnlineCheckoutAllowed(storeId);
 
     const attempt = await claimAttempt({
 

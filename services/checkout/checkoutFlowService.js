@@ -2,6 +2,11 @@
 const Checkout = require("../../models/checkouts");
 
 const {
+    confirmOnlineCheckoutAllowed,
+    hasStartedOnlinePayment
+} = require("../stores/onlineCheckoutAccess");
+
+const {
     prepareOnlineCheckout
 } = require("./checkoutService");
 
@@ -183,6 +188,22 @@ async function startOnlineCheckout({
     }
 
     // 2. CRIAR PEDIDO E RESERVAR ESTOQUE
+
+    const existingContext =
+        await getCheckoutContext(checkout);
+
+    // Pagamentos enviados ou confirmados
+    // continuam disponiveis para consulta.
+
+    if (hasStartedOnlinePayment(existingContext)) {
+
+        return getCheckoutView(viewParams);
+    }
+
+    // Um checkout antigo sem cobranca iniciada
+    // nao autoriza gerar Pix fora do expediente.
+
+    await confirmOnlineCheckoutAllowed(storeId);
 
     const order =
         await createOrderFromCheckout({
