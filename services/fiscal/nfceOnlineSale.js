@@ -486,6 +486,171 @@ function normalizePayments(
 // SNAPSHOT FINANCEIRO FISCAL
 // =====================================
 
+function normalizeDeliveryAddress(address) {
+
+    if (!address || typeof address !== "object") {
+
+        fail("NFCE_ONLINE_DELIVERY_ADDRESS_REQUIRED");
+    }
+
+    function field(value, minimum, maximum) {
+
+        if (typeof value !== "string") {
+
+            fail("NFCE_ONLINE_DELIVERY_ADDRESS_INVALID");
+        }
+
+        const normalized = value.trim();
+
+        if (
+            normalized.length < minimum ||
+            normalized.length > maximum ||
+            /[\x00-\x1F\x7F]/.test(normalized)
+        ) {
+
+            fail("NFCE_ONLINE_DELIVERY_ADDRESS_INVALID");
+        }
+
+        return normalized;
+    }
+
+    const city = field(address.city, 2, 60);
+
+    const state = field(
+        address.state,
+        2,
+        2
+    ).toUpperCase();
+
+    // Escopo experimental limitado
+    // ao municipio do Rio de Janeiro.
+
+    if (
+        state !== "RJ" ||
+        city.toLowerCase() !== "rio de janeiro"
+    ) {
+
+        fail("NFCE_ONLINE_DELIVERY_CITY_UNSUPPORTED");
+    }
+
+    const rawZipCode = field(
+        address.zipCode,
+        8,
+        9
+    );
+
+    if (
+        !/^(\d{8}|\d{5}-\d{3})$/.test(rawZipCode)
+    ) {
+
+        fail("NFCE_ONLINE_DELIVERY_ADDRESS_INVALID");
+    }
+
+    return {
+
+        street: field(address.street, 2, 60),
+
+        number: field(address.number, 1, 60),
+
+        complement: field(
+            address.complement ?? "",
+            0,
+            60
+        ),
+
+        neighborhood: field(
+            address.neighborhood,
+            2,
+            60
+        ),
+
+        city: "Rio de Janeiro",
+
+        cityCode: "3304557",
+
+        state,
+
+        zipCode: rawZipCode.replace("-", "")
+    };
+}
+
+// =====================================
+// RECUPERAR DESTINATARIO HISTORICO
+// =====================================
+
+function buildOnlineDeliveryRecipient(
+    order,
+    checkout
+) {
+
+    if (
+        order.fulfillmentMethod !== "delivery" ||
+        checkout.fulfillmentMethod !== "delivery"
+    ) {
+
+        fail("NFCE_ONLINE_DELIVERY_REQUIRED");
+    }
+
+    if (
+        checkout.fiscalRecipientConfirmed !== true
+    ) {
+
+        fail("NFCE_ONLINE_RECIPIENT_NOT_CONFIRMED");
+    }
+
+    const {
+        normalizeRecipientCpf
+    } = require("./nfceRecipient");
+
+    const recipientCpf = normalizeRecipientCpf(
+        checkout.fiscalRecipientCpf
+    );
+
+    if (!recipientCpf) {
+
+        fail("NFCE_ONLINE_RECIPIENT_REQUIRED");
+    }
+
+    const checkoutAddress =
+        normalizeDeliveryAddress(
+            checkout.deliveryAddress
+        );
+
+    const orderAddress =
+        normalizeDeliveryAddress(
+            order.customer?.address
+        );
+
+    if (
+        JSON.stringify(checkoutAddress) !==
+        JSON.stringify(orderAddress)
+    ) {
+
+        fail("NFCE_ONLINE_DELIVERY_ADDRESS_MISMATCH");
+    }
+
+    if (
+        checkout.delivery?.feeInCents !==
+        toCents(order.deliveryFee)
+    ) {
+
+        fail("NFCE_ONLINE_DELIVERY_FEE_MISMATCH");
+    }
+
+    return {
+
+        recipientCpf,
+
+        address: checkoutAddress,
+
+        deliveryFeeCents:
+            toCents(order.deliveryFee),
+
+        serviceFeeCents:
+            toCents(order.serviceFee?.amount ?? 0)
+    };
+}
+
 function buildOnlineFiscalInput({
     storeId,
     order,
@@ -493,8 +658,19 @@ function buildOnlineFiscalInput({
     payments,
     attempts,
     merchantAccount,
-    simulation = false
+    simulation = false,
+
+    includeDeliveryRecipient = false
+
 }) {
+
+    if (
+        typeof includeDeliveryRecipient !== "boolean"
+    ) {
+
+        fail("NFCE_ONLINE_RECIPIENT_MODE_INVALID");
+    }
+
     storeId = identifier(storeId);
 
     validateOrder(storeId, order, checkout);
@@ -530,6 +706,18 @@ function buildOnlineFiscalInput({
         ...products,
 
         ...financial,
+
+        ...(includeDeliveryRecipient
+
+            ? {
+                deliveryRecipient:
+                    buildOnlineDeliveryRecipient(
+                        order,
+                        checkout
+                    )
+            }
+
+            : {}),
 
         ...(simulation
 
@@ -569,9 +757,20 @@ function buildOnlineFiscalInput({
 async function readOnlineFiscalInput({
     storeId,
     orderId,
-    simulation = false
+    simulation = false,
+
+    includeDeliveryRecipient = false
+
 }) {
+
     guard();
+
+    if (
+        typeof includeDeliveryRecipient !== "boolean"
+    ) {
+
+        fail("NFCE_ONLINE_RECIPIENT_MODE_INVALID");
+    }
 
     storeId = identifier(storeId);
     orderId = identifier(orderId);
@@ -602,11 +801,22 @@ async function readOnlineFiscalInput({
                 fail("NFCE_ONLINE_ORDER_NOT_FOUND");
             }
 
-            const checkout =
-                await Checkout.findOne({
+            const checkoutQuery =
+                Checkout.findOne({
                     _id: order.checkout,
                     store: storeId
-                }).session(session).lean();
+                }).session(session);
+
+            if (includeDeliveryRecipient) {
+
+                checkoutQuery.select(
+                    "+fiscalRecipientCpf " +
+                    "+fiscalRecipientConfirmed"
+                );
+            }
+
+            const checkout =
+                await checkoutQuery.lean();
 
             const payments =
                 await Payment.find({
@@ -633,6 +843,8 @@ async function readOnlineFiscalInput({
                 attempts,
 
                 simulation,
+
+                includeDeliveryRecipient,
 
                 merchantAccount:
 

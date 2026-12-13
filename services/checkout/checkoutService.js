@@ -166,6 +166,8 @@ async function prepareOnlineCheckout({
 
     cpf,
 
+    fiscalRecipientCpf = null,
+
     requestId,
 
     expectedAmountInCents,
@@ -240,6 +242,35 @@ async function prepareOnlineCheckout({
         );
     }
 
+    let normalizedFiscalCpf = null;
+
+    if (
+        fiscalRecipientCpf !== null &&
+        fiscalRecipientCpf !== undefined &&
+        fiscalRecipientCpf !== ""
+    ) {
+
+        const fiscalValidator =
+            require("../../utils/validateCpf");
+
+        normalizedFiscalCpf =
+            fiscalValidator.normalizeCpf(
+                fiscalRecipientCpf
+            );
+
+        if (
+            !normalizedFiscalCpf ||
+            !fiscalValidator.isValidCpf(
+                normalizedFiscalCpf
+            )
+        ) {
+
+            throw checkoutError(
+                "CPF do destinatario fiscal invalido"
+            );
+        }
+    }
+
     const normalizedItems =
         normalizeItems(items);
 
@@ -261,6 +292,15 @@ async function prepareOnlineCheckout({
             method,
 
             cpf: normalizedCpf,
+
+            ...(normalizedFiscalCpf
+
+                ? {
+                    fiscalRecipientCpf:
+                        normalizedFiscalCpf
+                }
+
+                : {}),
 
             expectedAmountInCents
 
@@ -469,6 +509,12 @@ async function prepareOnlineCheckout({
             requestId,
 
             requestHash,
+
+            fiscalRecipientCpf:
+                normalizedFiscalCpf,
+
+            fiscalRecipientConfirmed:
+                normalizedFiscalCpf !== null,
 
             customerSnapshot: {
 

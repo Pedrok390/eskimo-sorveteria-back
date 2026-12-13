@@ -118,6 +118,8 @@ module.exports.createCheckoutV2 =
 
                 cpf,
 
+                fiscalRecipientCpf,
+
                 requestId,
 
                 expectedAmountInCents
@@ -136,6 +138,8 @@ module.exports.createCheckoutV2 =
                     items,
 
                     cpf,
+
+                    fiscalRecipientCpf,
 
                     requestId,
 

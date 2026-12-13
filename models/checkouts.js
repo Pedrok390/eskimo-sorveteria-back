@@ -33,6 +33,42 @@ const checkoutSchema = new mongoose.Schema(
 
         // DADOS DO CLIENTE
 
+        // CPF informado para identificacao fiscal.
+        // Nao integra o cadastro do cliente.
+
+        fiscalRecipientConfirmed: {
+            type: Boolean,
+            default: false,
+            select: false,
+            immutable: true
+        },
+
+        fiscalRecipientCpf: {
+            type: String,
+            default: null,
+            select: false,
+            immutable: true,
+
+            validate: {
+                validator(value) {
+
+                    if (value === null) return true;
+
+                    const {
+                        normalizeCpf,
+                        isValidCpf
+                    } = require("../utils/validateCpf");
+
+                    return (
+                        normalizeCpf(value) === value &&
+                        isValidCpf(value)
+                    );
+                },
+
+                message: "CPF fiscal invalido"
+            }
+        },
+
         customerSnapshot: {
             name: {
                 type: String,

@@ -128,6 +128,8 @@ async function startOnlineCheckout({
 
     cpf,
 
+    fiscalRecipientCpf = null,
+
     requestId,
 
     expectedAmountInCents
@@ -150,6 +152,8 @@ async function startOnlineCheckout({
             items,
 
             cpf,
+
+            fiscalRecipientCpf,
 
             requestId,
 
