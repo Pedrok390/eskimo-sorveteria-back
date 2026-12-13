@@ -16,7 +16,15 @@ const CashRegister = require("../models/cash/cashRegister");
 const CashSession = require("../models/cash/cashSessions");
 const PdvSale = require("../models/cash/pdvSales");
 
+const { attachCashPreview } =
+    require("../services/fiscal/nfceCashPreview");
+
 const calculateCart = require("../utils/calculateCart");
+
+const {
+    normalizePdvAdjustments,
+    applyPdvAdjustments
+} = require("../utils/pdvManualAdjustments");
 const moveStock = require("../utils/moveStock");
 
 const {
@@ -205,6 +213,11 @@ function normalizeItems(items) {
 // NORMALIZAR PAGAMENTOS
 // =====================================
 
+const {
+    validFiscalPaymentType,
+    requiresFiscalPaymentType
+} = require("../utils/fiscalPaymentType");
+
 function normalizePayments(
     payments,
     expectedTotalInCents
@@ -241,7 +254,8 @@ function normalizePayments(
             receivedInCents,
             changeInCents,
             installments = null,
-            pixSource = null
+            pixSource = null,
+            fiscalPaymentType = null
         } = payment;
 
         if (
@@ -275,15 +289,14 @@ function normalizePayments(
                 fail("Dinheiro não utiliza maquininha");
             }
 
-            if (
-                changeInCents > 0 &&
-                amountInCents !== remaining
-            ) {
-                fail(
-                    "O troco só é permitido ao quitar " +
-                    "o saldo restante"
-                );
-            }
+            // O dinheiro recebido pode ultrapassar
+            // o valor aplicado neste pagamento.
+            //
+            // O troco nao reduz o saldo restante
+            // da compra.
+            //
+            // A consistencia entre valor recebido,
+            // valor aplicado e troco ja foi validada.
 
         } else if (
             changeInCents !== 0 ||
@@ -339,6 +352,16 @@ function normalizePayments(
             );
         }
 
+        if (
+            fiscalPaymentType !== null &&
+            !validFiscalPaymentType(
+                method,
+                fiscalPaymentType
+            )
+        ) {
+            fail("Classificação fiscal do pagamento inválida");
+        }
+
         normalized.push({
             method,
             amountInCents,
@@ -350,7 +373,11 @@ function normalizePayments(
                 : null,
 
             installments,
-            pixSource
+            pixSource,
+
+            ...(fiscalPaymentType !== null
+                ? { fiscalPaymentType }
+                : {})
         });
 
         remaining -= amountInCents;
@@ -428,6 +455,15 @@ function normalizeSale(body) {
     // Preserva os hashes das vendas anteriores
     // e inclui a identificação na proteção
     // contra duplicidade das novas vendas.
+
+    const adjustments =
+        normalizePdvAdjustments(body);
+
+    for (const [field, value] of Object.entries(adjustments)) {
+        if (value > 0) {
+            normalizedSale[field] = value;
+        }
+    }
 
     if (cpf) {
         normalizedSale.fiscalCpf = cpf;
@@ -638,9 +674,21 @@ function validateCalculation(calculation, sale) {
 
     if (
         expectedItems.size !== 0 ||
-        subtotal !== totalInCents ||
         subtotal !== toCents(calculation.subtotal) ||
-        subtotal !== toCents(calculation.adjustedSubtotal) ||
+
+        toCents(calculation.manualDiscount) !==
+            (sale.manualDiscountCents ?? 0) ||
+
+        toCents(calculation.manualSurcharge) !==
+            (sale.manualSurchargeCents ?? 0) ||
+
+        subtotal -
+            toCents(calculation.manualDiscount) +
+            toCents(calculation.manualSurcharge) !==
+                totalInCents ||
+
+        totalInCents !==
+            toCents(calculation.adjustedSubtotal) ||
         originalSubtotal !== toCents(calculation.originalSubtotal) ||
         originalSubtotal - subtotal !==
             toCents(calculation.promotionDiscount)
@@ -768,6 +816,31 @@ async function createPdvSale(req, res, next) {
                     }
 
                     // =====================================
+                    // VALIDAR CLASSIFICACAO FISCAL
+                    // =====================================
+
+                    if (
+                        sale.saleType === "fiscal" &&
+
+                        sale.payments.some(payment =>
+
+                            requiresFiscalPaymentType(
+                                payment.method
+                            ) &&
+
+                            !validFiscalPaymentType(
+                                payment.method,
+                                payment.fiscalPaymentType
+                            )
+                        )
+                    ) {
+                        fail(
+                            "Informe a classificação fiscal " +
+                            "do Pix ou Voucher."
+                        );
+                    }
+
+                    // =====================================
                     // VALIDAR CAIXA
                     // =====================================
 
@@ -835,6 +908,11 @@ async function createPdvSale(req, res, next) {
 
                             deliveryFee: 0
                         });
+
+                        calculation = applyPdvAdjustments(
+                            calculation,
+                            sale
+                        );
 
                     } catch (error) {
                         if (
@@ -948,6 +1026,26 @@ async function createPdvSale(req, res, next) {
 
                                 subtotal:
                                     calculation.subtotal,
+
+                                manualDiscount: {
+                                    type: "fixed",
+
+                                    value:
+                                        calculation.manualDiscount,
+
+                                    amount:
+                                        calculation.manualDiscount
+                                },
+
+                                manualSurcharge: {
+                                    type: "fixed",
+
+                                    value:
+                                        calculation.manualSurcharge,
+
+                                    amount:
+                                        calculation.manualSurcharge
+                                },
 
                                 adjustedSubtotal:
                                     calculation.adjustedSubtotal,
@@ -1072,6 +1170,9 @@ async function createPdvSale(req, res, next) {
                                 `store:${storeId}`,
 
                             processingMode: "manual",
+
+                            fiscalPaymentType:
+                                payment.fiscalPaymentType ?? null,
 
                             environment: "test",
 
@@ -1266,6 +1367,14 @@ async function createPdvSale(req, res, next) {
             }
         }
 
+        // Preparacao fiscal apos o commit financeiro.
+        // Nunca repetir pagamentos ou movimentacoes.
+
+        result = await attachCashPreview(
+            result,
+            "prepare"
+        );
+
         res.set("Cache-Control", "no-store");
 
         return res
@@ -1344,8 +1453,13 @@ async function getPdvSaleByRequestId(
 
         res.set("Cache-Control", "no-store");
 
+        const result = await attachCashPreview(
+            serializeSale(sale, true),
+            "read"
+        );
+
         return res.json({
-            sale: serializeSale(sale, true)
+            sale: result
         });
 
     } catch (error) {
@@ -1366,7 +1480,97 @@ async function getPdvSaleByRequestId(
 // EXPORTAR CONTROLLERS
 // =====================================
 
+async function recoverPdvFiscalPreview(req, res) {
+
+    try {
+
+        if (
+
+            process.env.PDV_FISCAL_OFFLINE_PREVIEW_ENABLED !== "true" ||
+
+            !isApprovalEnvironment(
+                mongoose.connection,
+                "PDV_TEST_ENABLED"
+            ) ||
+
+            !isApprovalEnvironment(
+                mongoose.connection,
+                "FISCAL_CERTIFICATE_TEST_ENABLED"
+            )
+
+        ) {
+
+            return res.status(503).json({
+
+                message:
+                    "Preparação fiscal experimental desabilitada."
+            });
+        }
+
+        const { requestId } = req.params;
+
+        if (!validRequestId(requestId)) {
+
+            return res.status(400).json({
+                message: "Identificador inválido."
+            });
+        }
+
+        const sale = await PdvSale.findOne({
+
+            store: req.store._id,
+
+            employee: req.currentUser._id,
+
+            requestId: requestId.toLowerCase(),
+
+            environment: "test",
+
+            saleType: "fiscal",
+
+            status: "completed"
+
+        }).lean();
+
+        if (!sale) {
+
+            return res.status(404).json({
+
+                message:
+                    "Venda fiscal não localizada."
+            });
+        }
+
+        // Somente recuperar o documento fiscal.
+        // Nenhuma movimentacao financeira ou de estoque.
+
+        const result = await attachCashPreview(
+
+            serializeSale(sale, true),
+
+            "prepare"
+        );
+
+        res.set("Cache-Control", "no-store");
+
+        return res.json({
+            sale: result
+        });
+
+    } catch {
+
+        return res.status(503).json({
+
+            message:
+                "Não foi possível recuperar o documento fiscal."
+        });
+    }
+}
+
 module.exports = {
+    normalizePayments,
+
+    recoverPdvFiscalPreview,
     createPdvSale,
     getPdvSaleByRequestId
 };

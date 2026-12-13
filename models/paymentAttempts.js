@@ -131,6 +131,22 @@ const paymentAttemptSchema = new mongoose.Schema(
             default: null
         },
 
+        // CLASSIFICACAO FISCAL DO PAGAMENTO
+
+        fiscalPaymentType: {
+            type: String,
+
+            enum: [
+                ...require("../utils/fiscalPaymentType")
+                    .ALL_TYPES,
+                null
+            ],
+
+            default: null,
+
+            immutable: true
+        },
+
         // INFORMAÇÕES ESPECÍFICAS DO PIX
 
         pix: {

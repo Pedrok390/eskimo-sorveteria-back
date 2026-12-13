@@ -13,7 +13,8 @@ const storeAccess = require(
 
 const {
     createPdvSale,
-    getPdvSaleByRequestId
+    getPdvSaleByRequestId,
+    recoverPdvFiscalPreview
 } = require("../controllers/pdvSales");
 
 const {
@@ -216,6 +217,21 @@ router.get(
 
 // Manter esta rota depois das rotas
 // específicas para evitar conflitos.
+
+router.post(
+
+    "/store/:storeId/:requestId/fiscal-preview",
+
+    requireTestEnvironment,
+
+    auth,
+
+    storeAccess,
+
+    requireOperator,
+
+    recoverPdvFiscalPreview
+);
 
 router.get(
     "/store/:storeId/:requestId",

@@ -1,5 +1,9 @@
 const mongoose = require("mongoose");
 
+const {
+    applyPdvAdjustments
+} = require("../utils/pdvManualAdjustments");
+
 const calculateCart =
   require("../utils/calculateCart");
 
@@ -30,7 +34,16 @@ module.exports.calculateCart = async (
           req.body.deliveryFee
       });
 
-    return res.send(result);
+    return res.send(
+      req.pdvManualAdjustments
+
+        ? applyPdvAdjustments(
+            result,
+            req.pdvManualAdjustments
+          )
+
+        : result
+    );
 
   } catch (error) {
     error.statusCode = 400;

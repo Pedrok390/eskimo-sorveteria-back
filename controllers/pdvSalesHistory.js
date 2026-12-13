@@ -954,6 +954,39 @@ function serializeDetails(
 // HISTÓRICO DE VENDAS DO DIA
 // =====================================
 
+function buildHistorySaleTypeFilter(value = "all") {
+
+    if (!["all", "order", "fiscal"].includes(value)) {
+
+        fail("Tipo de venda inválido.");
+    }
+
+    const fiscalConditions = [
+
+        { "fiscalDocument.requested": true },
+
+        { "fiscalDocument.issued": true }
+    ];
+
+    if (value === "fiscal") {
+
+        return {
+
+            $or: fiscalConditions
+        };
+    }
+
+    if (value === "order") {
+
+        return {
+
+            $nor: fiscalConditions
+        };
+    }
+
+    return null;
+}
+
 async function getSalesHistory(req, res) {
     res.set("Cache-Control", "no-store");
 
@@ -993,6 +1026,26 @@ async function getSalesHistory(req, res) {
             }
 
             filter.channel = req.query.channel;
+        }
+
+        const saleType =
+            req.query.saleType === undefined
+
+                ? "all"
+
+                : req.query.saleType;
+
+        const saleTypeFilter =
+            buildHistorySaleTypeFilter(saleType);
+
+        if (saleTypeFilter) {
+
+            filter.$and = [
+
+                ...(filter.$and || []),
+
+                saleTypeFilter
+            ];
         }
 
         const [result] = await Order.aggregate([
@@ -1067,6 +1120,8 @@ async function getSalesHistory(req, res) {
             },
 
             date: range.day,
+
+            saleType,
 
             timeZone: TIME_ZONE,
 
@@ -1159,5 +1214,6 @@ async function getSaleHistoryDetails(req, res) {
 
 module.exports = {
     getSalesHistory,
-    getSaleHistoryDetails
+    getSaleHistoryDetails,
+    buildHistorySaleTypeFilter
 };

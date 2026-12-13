@@ -198,6 +198,8 @@ function validateReceipt({
     payments,
     originalSubtotalInCents,
     discountInCents,
+    manualDiscountInCents = 0,
+    manualSurchargeInCents = 0,
     totalInCents
 }) {
     const itemsTotal = items.reduce(
@@ -245,13 +247,17 @@ function validateReceipt({
     if (
         !payments.length ||
 
-        itemsTotal !== totalInCents ||
+        itemsTotal -
+            manualDiscountInCents +
+            manualSurchargeInCents !== totalInCents ||
 
         originalItemsTotal !==
             originalSubtotalInCents ||
 
         originalSubtotalInCents -
-            discountInCents !== totalInCents ||
+            discountInCents -
+            manualDiscountInCents +
+            manualSurchargeInCents !== totalInCents ||
 
         paymentsTotal !== totalInCents ||
 
@@ -405,6 +411,7 @@ async function getLastPdvReceipt(req, res, next) {
                 .select(
                     "items total originalSubtotal " +
                     "promotionDiscount fiscalDocument " +
+                    "manualDiscount.amount manualSurcharge.amount " +
                     "createdAt employee"
                 )
                 .lean(),
@@ -482,12 +489,20 @@ async function getLastPdvReceipt(req, res, next) {
         const discountInCents =
             toCents(order.promotionDiscount);
 
+        const manualDiscountInCents =
+            toCents(order.manualDiscount?.amount ?? 0);
+
+        const manualSurchargeInCents =
+            toCents(order.manualSurcharge?.amount ?? 0);
+
         validateReceipt({
             sale,
             items,
             payments,
             originalSubtotalInCents,
             discountInCents,
+            manualDiscountInCents,
+            manualSurchargeInCents,
             totalInCents
         });
 
@@ -535,6 +550,10 @@ async function getLastPdvReceipt(req, res, next) {
                 originalSubtotalInCents,
 
                 discountInCents,
+
+                manualDiscountInCents,
+
+                manualSurchargeInCents,
 
                 totalInCents,
 

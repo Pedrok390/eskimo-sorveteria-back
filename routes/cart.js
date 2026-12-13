@@ -3,6 +3,10 @@ const router = require("express").Router();
 const mongoose = require("mongoose");
 
 const {
+    normalizePdvAdjustments
+} = require("../utils/pdvManualAdjustments");
+
+const {
     calculateCart,
     calculateOnlineCartPreview
 } = require("../controllers/cart");
@@ -94,8 +98,13 @@ async function validatePdvCart(req, res, next) {
             });
         }
 
-        // O servidor determina o canal e os campos
-        // permitidos. Nesta etapa não há ajustes manuais.
+        // Ajustes aceitos somente pelo fluxo
+        // autenticado do Caixa da loja.
+
+        req.pdvManualAdjustments =
+            normalizePdvAdjustments(body);
+
+        // O servidor determina o canal da venda.
 
         req.body = {
             storeId: String(req.store._id),
