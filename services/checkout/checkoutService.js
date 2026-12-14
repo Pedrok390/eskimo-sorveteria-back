@@ -22,8 +22,16 @@ const {
 } = require("../../utils/cpf");
 
 const {
-    createUberQuote
-} = require("../uber/uberQuotes");
+
+    quoteForV2Delivery
+
+} = require("../delivery/checkoutFinancialQuote");
+
+const {
+
+    readDeliverySettings
+
+} = require("../delivery/deliverySettingsPolicy");
 
 // =====================================
 // ERROS
@@ -347,7 +355,20 @@ async function prepareOnlineCheckout({
         );
     }
 
-    assertOnlineCheckoutAllowed(store);
+    assertOnlineCheckoutAllowed(
+
+        store,
+
+        new Date(),
+
+        {
+
+            customerId: client._id,
+
+            expectedProvider:
+                readDeliverySettings(store).provider
+        }
+    );
 
     if (
         store.onlineOrderSettings
@@ -393,7 +414,12 @@ async function prepareOnlineCheckout({
 
     try {
 
-        quote = await createUberQuote({
+        quote = await quoteForV2Delivery({
+
+            customerId: String(client._id),
+
+            expectedProvider:
+                readDeliverySettings(store).provider,
 
             storeId,
 
@@ -402,11 +428,40 @@ async function prepareOnlineCheckout({
 
         });
 
-    } catch {
+    } catch (error) {
+
+        if (error.code === "DELIVERY_UNAVAILABLE") {
+
+            throw error;
+        }
 
         throw checkoutError(
             "Não foi possível consultar a entrega",
             502
+        );
+    }
+
+    if (
+
+        quote.previewOnly === true ||
+
+        (
+
+            typeof quote.quoteId === "string" &&
+
+            quote.quoteId.startsWith("preview_")
+
+        )
+
+    ) {
+
+        throw checkoutError(
+
+            "Cotacao experimental nao permite pagamento.",
+
+            409,
+
+            "DELIVERY_UNAVAILABLE"
         );
     }
 
@@ -503,7 +558,20 @@ async function prepareOnlineCheckout({
 
     // CRIAR CHECKOUT
 
-    await confirmOnlineCheckoutAllowed(storeId);
+    await confirmOnlineCheckoutAllowed(
+
+        storeId,
+
+        {
+
+            checkoutContext: {
+
+                customerId: client._id,
+
+                expectedProvider: quote.provider
+            }
+        }
+    );
 
     try {
 
@@ -548,7 +616,7 @@ async function prepareOnlineCheckout({
 
             delivery: {
 
-                provider: "uber_direct",
+                provider: quote.provider,
 
                 quoteId: quote.quoteId,
 

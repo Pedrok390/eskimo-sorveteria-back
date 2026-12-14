@@ -55,6 +55,12 @@ const addressSchema = new mongoose.Schema(
 
 const clientSchema = new mongoose.Schema(
   {
+    passwordVersion: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+
     name: {
       type: String,
       required: true,
@@ -67,6 +73,10 @@ const clientSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true
+    },
+
+    emailVerifiedAt: {
+      type: Date
     },
 
     password: {

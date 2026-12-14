@@ -160,8 +160,30 @@ router.post(
 // CARRINHO ONLINE
 // =====================================
 
+const { rateLimit } = require("express-rate-limit");
+
+const onlineCartLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 120,
+
+    standardHeaders: "draft-7",
+
+    legacyHeaders: false,
+
+    message: {
+
+        code: "ONLINE_CART_RATE_LIMIT",
+
+        message:
+            "Muitas consultas ao carrinho. Aguarde alguns instantes."
+    }
+});
+
 router.post(
     "/online/calculate",
+    onlineCartLimiter,
     calculateOnlineCartPreview
 );
 

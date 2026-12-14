@@ -22,11 +22,52 @@ const loginCodeSchema = new mongoose.Schema({
     type: Date,
     required: true
   },
-  
+
   attempts: {
     type: Number,
     default: 0
   }
 });
 
-module.exports = mongoose.model("LoginCode", loginCodeSchema);
+
+// =====================================
+// CONTROLE DE EMISSAO E CONSUMO
+// =====================================
+
+loginCodeSchema.add({
+
+    issueId: {
+        type: String
+    },
+
+    issuedAt: {
+        type: Date
+    },
+
+    consumedAt: {
+        type: Date
+    },
+
+    status: {
+        type: String,
+        enum: [
+            "active",
+            "consumed",
+            "failed"
+        ],
+        default: "active"
+    }
+});
+
+// Exclusao automatica dos registros expirados.
+// A validacao do prazo continua no servico.
+
+loginCodeSchema.index(
+    { expiresAt: 1 },
+    { expireAfterSeconds: 0 }
+);
+
+module.exports = mongoose.model(
+    "LoginCode",
+    loginCodeSchema
+);

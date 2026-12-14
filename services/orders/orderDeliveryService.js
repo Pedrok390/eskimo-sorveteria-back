@@ -6,6 +6,14 @@ const Order = require("../../models/orders");
 const Store = require("../../models/stores");
 const Delivery = require("../../models/deliveries");
 
+const {
+
+    findExistingDelivery,
+
+    reserveSharedDelivery
+
+} = require("../delivery/sharedDeliveryClaim");
+
 const { toCents } = require("../../utils/money");
 
 const {
@@ -864,7 +872,12 @@ async function dispatchOrderDelivery({
     // IMPEDIR CONTRATAÇÃO DUPLICADA
 
     const existing =
-        await Delivery.findOne(filter);
+        await findExistingDelivery({
+
+            Delivery,
+
+            filter
+        });
 
     if (existing) {
         return existing;
@@ -1013,138 +1026,35 @@ async function dispatchOrderDelivery({
             externalReference
         });
 
-    const session =
-        await mongoose.startSession();
 
-    let delivery;
+    const {
 
-    let alreadyExists = false;
+        delivery,
 
-    try {
-        await session.withTransaction(async () => {
+        alreadyExists
 
-            alreadyExists = false;
+    } = await reserveSharedDelivery({
 
-            const previous =
-                await Delivery.findOne(
-                    filter
-                ).session(session);
+        mongoose,
 
-            if (previous) {
-                delivery = previous;
-                alreadyExists = true;
-                return;
-            }
+        Order,
 
-            if (
-                quoteExpiresAt.getTime() <=
-                    Date.now() + 30000
-            ) {
-                throw deliveryError(
-                    "Cotação expirada antes da contratação"
-                );
-            }
+        Delivery,
 
-            // RESERVAR DIREITO DE CONTRATAR
+        filter,
 
-            const claimedOrder =
-                await Order.findOneAndUpdate(
-                    claimFilter,
-                    {
-                        $set: {
-                            "delivery.quoteId":
-                                quote.quoteId,
+        claimFilter,
 
-                            "delivery.quoteExpiresAt":
-                                quoteExpiresAt,
+        quote,
 
-                            "delivery.latestQuote": {
-                                quoteId: quote.quoteId,
-                                feeInCents: quote.feeInCents,
-                                expiresAt: quoteExpiresAt,
-                                quotedAt: new Date()
-                            },
+        quoteExpiresAt,
 
-                            "delivery.status":
-                                "dispatching",
+        packageSize,
 
-                            "delivery.reviewReason":
-                                null
-                        },
+        externalReference,
 
-                        $inc: {
-                            paymentRevision: 1
-                        }
-                    },
-                    {
-                        returnDocument: "after",
-                        session,
-                        runValidators: true
-                    }
-                );
-
-            if (!claimedOrder) {
-                throw deliveryError(
-                    "Pedido alterado durante a contratação"
-                );
-            }
-
-            const dispatchStartedAt =
-                new Date();
-
-            // =====================================
-            // REGISTRAR ENTREGA ANTES DO ENVIO
-            // =====================================
-
-            const created =
-                await Delivery.create(
-                    [
-                        {
-                            ...filter,
-
-                            externalReference,
-
-                            idempotencyKey,
-
-                            quoteId: quote.quoteId,
-
-                            quoteExpiresAt,
-
-                            quotedFeeInCents:
-                                quote.feeInCents,
-
-                            currency: "BRL",
-
-                            packageSize,
-
-                            status: "dispatching",
-
-                            dispatchStartedAt,
-
-                            history: [
-                                {
-                                    event: "requested",
-
-                                    providerStatus: null,
-
-                                    observedAt:
-                                        dispatchStartedAt,
-
-                                    providerUpdatedAt:
-                                        null
-                                }
-                            ]
-                        }
-                    ],
-                    { session }
-                );
-
-            delivery = created[0];
-        });
-
-    } finally {
-        await session.endSession();
-    }
+        idempotencyKey
+    });
 
     if (alreadyExists) {
         return delivery;

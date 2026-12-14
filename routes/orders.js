@@ -82,6 +82,14 @@ router.get(
     getOnlineManagementOrders
 );
 
+router.get(
+    "/online/management/:orderId/delivery/ifood",
+    auth,
+    deliveryLimiter,
+    require("../controllers/onlineOrders")
+        .getIfoodManagementStatus
+);
+
 router.patch(
     "/online/management/:orderId/prepare",
     auth,
@@ -153,6 +161,53 @@ router.patch(
     "/:orderId/cancel",
     auth,
     cancelOrder
+);
+
+const lalamoveControllers =
+    require("../controllers/onlineOrders");
+
+router.get(
+
+    "/online/management/:orderId/delivery/lalamove",
+
+    auth,
+
+    deliveryLimiter,
+
+    lalamoveControllers.getLalamoveManagementDelivery
+);
+
+router.post(
+
+    "/online/management/:orderId/delivery/lalamove",
+
+    auth,
+
+    deliveryLimiter,
+
+    lalamoveControllers.requestLalamoveManagementDelivery
+);
+
+router.post(
+
+    "/online/management/:orderId/delivery/lalamove/refresh",
+
+    auth,
+
+    deliveryLimiter,
+
+    lalamoveControllers.refreshLalamoveManagementDelivery
+);
+
+router.post(
+
+    "/online/management/:orderId/delivery/lalamove/cancel",
+
+    auth,
+
+    deliveryLimiter,
+
+    lalamoveControllers.cancelLalamoveManagementDelivery
 );
 
 module.exports = router;

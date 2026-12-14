@@ -23,6 +23,8 @@ function createManagementAuth({
 
     return async (req, res, next) => {
 
+        res.setHeader("Cache-Control", "no-store");
+
         let payload;
 
         try {

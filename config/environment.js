@@ -189,6 +189,8 @@ function validateStartup(
     }
 
     const flags = [
+        "LALAMOVE_CHECKOUT_PAYMENT_ENABLED",
+        "LALAMOVE_MP_TEST_CONFIRMED",
         "PDV_TEST_ENABLED",
         "FISCAL_CERTIFICATE_TEST_ENABLED",
         "FACTORY_ORDER_EMAIL_ENABLED",
@@ -204,6 +206,67 @@ function validateStartup(
             !["true", "false"].includes(env[flag])
         ) {
             throw new Error("Flag invalida: " + flag);
+        }
+    }
+
+    if (
+
+        env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED === "true"
+
+    ) {
+
+        const {
+
+            validateEnvironment
+
+        } = require(
+            "../services/lalamove/lalamovePolicy"
+        );
+
+        validateEnvironment(env);
+
+        if (
+
+            env.NODE_ENV !== "development" ||
+
+            env.APPROVAL_DATABASE !== "eskimo_approval_test" ||
+
+            env.MONGODB_URI !==
+                "mongodb://127.0.0.1:27017/eskimo_approval_test" ||
+
+            env.PAYMENTS_V2_ENABLED !== "true" ||
+
+            env.LALAMOVE_CHECKOUT_PREVIEW_ENABLED !== "false" ||
+
+            env.LALAMOVE_SANDBOX_DISPATCH_ENABLED !== "false" ||
+
+            env.LALAMOVE_MP_TEST_CONFIRMED !== "true" ||
+
+            env.NODE_TLS_REJECT_UNAUTHORIZED === "0" ||
+
+            !/^[a-f0-9]{24}$/i.test(
+                env.MP_TEST_STORE_ID || ""
+            ) ||
+
+            !/^[a-f0-9]{24}$/i.test(
+                env.MP_TEST_BUYER_CLIENT_ID || ""
+            ) ||
+
+            !env.MP_TEST_ACCESS_TOKEN ||
+
+            !env.MP_TEST_MERCHANT_ACCOUNT ||
+
+            !env.MP_TEST_WEBHOOK_SECRET ||
+
+            !/^\d+$/.test(
+                env.MP_TEST_COLLECTOR_ID || ""
+            )
+
+        ) {
+
+            throw new Error(
+                "Checkout Lalamove restrito a homologacao local."
+            );
         }
     }
 

@@ -187,84 +187,35 @@ function serializeItems(items = []) {
 // HISTÓRICO DO CLIENTE
 // =====================================
 
+const {
+
+    readCustomerOrderHistory
+
+} = require(
+    "../services/orders/customerOrderHistory"
+);
+
 module.exports.getCustomerOrderHistory =
     async (req, res, next) => {
+
         try {
-            const clientId = req.client?._id;
-
-            if (!clientId) {
-                throw orderError(
-                    "Cliente não autenticado",
-                    401
-                );
-            }
-
-            const allowedVersions = [
-                {
-                    paymentSchemaVersion: {
-                        $ne: 2
-                    }
-                }
-            ];
-
-            if (
-                String(clientId) ===
-                    process.env.MP_TEST_BUYER_CLIENT_ID &&
-                mongoose.isValidObjectId(
-                    process.env.MP_TEST_STORE_ID
-                )
-            ) {
-                allowedVersions.push({
-                    paymentSchemaVersion: 2,
-                    paymentEnvironment: "test",
-                    store: process.env.MP_TEST_STORE_ID
-                });
-            }
-
-            const orders = await Order.find({
-                client: clientId,
-                channel: "online",
-                $or: allowedVersions
-            })
-                .select(
-                    "_id items status total createdAt " +
-                    "paymentStatus paymentSchemaVersion " +
-                    "paymentEnvironment paidAt delivery.status"
-                )
-                .sort({ createdAt: -1 })
-                .limit(100)
-                .lean();
 
             res.set("Cache-Control", "no-store");
 
-            return res.send(
-                orders.map(order => ({
-                    _id: String(order._id),
-                    items: serializeItems(order.items),
-                    status: order.status,
-                    total: order.total,
-                    createdAt: order.createdAt,
+            const orders =
+                await readCustomerOrderHistory({
 
-                    paymentSchemaVersion:
-                        order.paymentSchemaVersion || 1,
+                    Order,
 
-                    paymentEnvironment:
-                        order.paymentEnvironment || null,
+                    Delivery,
 
-                    paymentStatus:
-                        order.paymentSchemaVersion === 2
-                            ? order.paymentStatus
-                            : null,
+                    clientId: req.client?._id
+                });
 
-                    paidAt:
-                        order.paidAt || null,
-
-                    deliveryStatus:
-                        order.delivery?.status || null
-                }))
-            );
+            return res.send(orders);
 
         } catch (error) {
+
             return handleError(error, res, next);
         }
     };
@@ -577,6 +528,9 @@ function serializeManagementOrder(order, delivery) {
         needsReview:
             requiresReview(order, serializedDelivery),
 
+        deliveryProvider:
+            order.delivery?.provider || null,
+
         canRequestDelivery: Boolean(
             order.status === "preparing" &&
             order.paymentStatus === "paid" &&
@@ -702,12 +656,26 @@ module.exports.getOnlineManagementOrders =
 
                 store: store._id,
 
-                provider: "uber_direct",
-
                 environment: "test",
 
-                providerAccount:
-                    process.env.UBER_TEST_CUSTOMER_ID || ""
+                $or: [
+
+                    {
+
+                        provider: "uber_direct",
+
+                        providerAccount:
+                            process.env.UBER_TEST_CUSTOMER_ID || ""
+                    },
+
+                    {
+
+                        provider: "lalamove",
+
+                        providerAccount:
+                            process.env.LALAMOVE_PROVIDER_ACCOUNT || ""
+                    }
+                ]
             })
                 .select(
                     "order status provider providerStatus " +
@@ -986,6 +954,693 @@ module.exports.recoverOnlineDelivery =
             });
 
         } catch (error) {
+            return handleError(error, res, next);
+        }
+    };
+
+
+// =====================================
+// CONSULTAR ENTREGA IFOOD - HOMOLOGACAO
+// =====================================
+
+module.exports.getIfoodManagementStatus =
+    async (req, res, next) => {
+
+        try {
+
+            const {
+                validateDispatchEnvironment
+            } = require(
+                "../services/ifood/ifoodDispatchEnvironment"
+            );
+
+            const {
+                readIfoodManagementStatus
+            } = require(
+                "../services/ifood/ifoodManagementStatus"
+            );
+
+            // Bloquear qualquer ambiente
+            // diferente da homologacao.
+
+            validateDispatchEnvironment(
+                mongoose.connection
+            );
+
+            const {
+                store
+            } = await getAuthorizedStore(req);
+
+            const {
+                orderId
+            } = req.params;
+
+            validateOrderId(orderId);
+
+            const order = await Order.findOne({
+
+                ...buildOrderFilter(store._id),
+
+                _id: orderId,
+
+                fulfillmentMethod: "delivery"
+
+            }).select("_id store").lean();
+
+            if (!order) {
+
+                return res.status(404).send({
+
+                    code: "IFOOD_ORDER_NOT_FOUND",
+
+                    message: "Pedido de entrega nao encontrado"
+                });
+            }
+
+            const result =
+                await readIfoodManagementStatus({
+
+                    connection:
+                        mongoose.connection,
+
+                    storeId:
+                        store._id,
+
+                    orderId:
+                        order._id
+                });
+
+            res.set(
+                "Cache-Control",
+                "no-store"
+            );
+
+            return res.send(result);
+
+        } catch (error) {
+
+            if (
+
+                typeof error.code === "string" &&
+
+                error.code.startsWith("IFOOD_")
+
+            ) {
+
+                const status = [
+
+                    400,
+                    403,
+                    404,
+                    409,
+                    503
+
+                ].includes(error.statusCode)
+
+                    ? error.statusCode
+
+                    : 503;
+
+                return res.status(status).send({
+
+                    code: error.code,
+
+                    message:
+                        "Consulta iFood indisponivel no ambiente atual"
+                });
+            }
+
+            return handleError(
+                error,
+                res,
+                next
+            );
+        }
+    };
+
+
+// =====================================
+// LALAMOVE - MANAGEMENT
+// =====================================
+
+const lalamoveManagement = require(
+    "../services/lalamove/lalamoveManagementPolicy"
+);
+
+const {
+
+    quoteLalamoveForDispatch
+
+} = require(
+    "../services/lalamove/lalamoveCheckoutPreview"
+);
+
+const {
+
+    createLalamoveDispatchService
+
+} = require(
+    "../services/lalamove/lalamoveDispatchService"
+);
+
+const {
+
+    createLalamoveOrderTransport
+
+} = require(
+    "../services/lalamove/lalamoveOrderTransport"
+);
+
+async function getLalamoveManagementContext(req) {
+
+    const { orderId } = req.params;
+
+    validateOrderId(orderId);
+
+    if (!lalamoveManagement.managementAllowed({
+
+        connection: mongoose.connection,
+
+        storeId: process.env.MP_TEST_STORE_ID,
+
+        orderId
+
+    })) {
+
+        throw orderError(
+            "Operacao Lalamove indisponivel neste ambiente.",
+            503
+        );
+    }
+
+    const { store, user } = await getAuthorizedStore(req);
+
+    const order = await Order.findOne({
+
+        ...buildOrderFilter(store._id),
+
+        _id: orderId,
+
+        client: process.env.MP_TEST_BUYER_CLIENT_ID,
+
+        fulfillmentMethod: "delivery",
+
+        paymentSchemaVersion: 2,
+
+        paymentEnvironment: "test",
+
+        "delivery.provider": "lalamove"
+
+    }).lean();
+
+    if (!order) {
+
+        throw orderError(
+            "Pedido Lalamove nao encontrado.",
+            404
+        );
+    }
+
+    const existing = await Delivery.findOne({
+
+        order: order._id
+
+    }).lean();
+
+    if (
+
+        existing &&
+
+        (
+
+            String(existing.store) !== String(store._id) ||
+
+            existing.provider !== "lalamove" ||
+
+            existing.environment !== "test" ||
+
+            existing.providerAccount !==
+                process.env.LALAMOVE_PROVIDER_ACCOUNT
+        )
+
+    ) {
+
+        throw orderError(
+            "Pedido possui outra entrega vinculada.",
+            409
+        );
+    }
+
+    return {
+
+        store,
+
+        order,
+
+        user,
+
+        existing
+    };
+}
+
+module.exports.getLalamoveManagementDelivery =
+    async (req, res, next) => {
+
+        try {
+
+            res.set("Cache-Control", "no-store");
+
+            const context =
+                await getLalamoveManagementContext(req);
+
+            return res.send({
+
+                provider: "lalamove",
+
+                environment: "test",
+
+                canCancel:
+
+                    context.user.role === "owner" &&
+
+                    lalamoveCancellationPolicy.canCancelDelivery({
+
+                        order: context.order,
+
+                        delivery: context.existing
+                    }),
+
+                canDispatch:
+                    lalamoveManagement.canDispatch({
+
+                        connection: mongoose.connection,
+
+                        store: context.store,
+
+                        order: context.order,
+
+                        delivery: context.existing
+                    }),
+
+                delivery:
+                    lalamoveManagement.serializeLalamoveDelivery(
+                        context.existing
+                    )
+            });
+
+        } catch (error) {
+
+            return handleError(error, res, next);
+        }
+    };
+
+module.exports.requestLalamoveManagementDelivery =
+    async (req, res, next) => {
+
+        try {
+
+            res.set("Cache-Control", "no-store");
+
+            if (
+
+                req.body != null &&
+
+                (
+
+                    typeof req.body !== "object" ||
+
+                    Array.isArray(req.body) ||
+
+                    Object.keys(req.body).length !== 0
+                )
+
+            ) {
+
+                throw orderError(
+                    "A contratacao nao aceita parametros externos.",
+                    400
+                );
+            }
+
+            const context =
+                await getLalamoveManagementContext(req);
+
+            if (context.existing) {
+
+                return res.send({
+
+                    provider: "lalamove",
+
+                    environment: "test",
+
+                    canDispatch: false,
+
+                    alreadyExists: true,
+
+                    delivery:
+                        lalamoveManagement.serializeLalamoveDelivery(
+                            context.existing
+                        )
+                });
+            }
+
+            if (!lalamoveManagement.canDispatch({
+
+                connection: mongoose.connection,
+
+                store: context.store,
+
+                order: context.order,
+
+                delivery: null
+
+            })) {
+
+                throw orderError(
+                    "Pedido indisponivel para contratacao.",
+                    409
+                );
+            }
+
+            const transport =
+                createLalamoveOrderTransport({
+
+                    fetchImpl:
+                        globalThis.fetch.bind(globalThis)
+                });
+
+            const service =
+                createLalamoveDispatchService({
+
+                    mongoose,
+
+                    Order,
+
+                    Delivery,
+
+                    Store,
+
+                    transport,
+
+                    getQuote: quoteLalamoveForDispatch
+                });
+
+            const result = await service.dispatch({
+
+                orderId: context.order._id,
+
+                storeId: context.store._id
+            });
+
+            return res.status(
+                result.delivery.status === "registered"
+                    ? 200
+                    : 202
+            ).send({
+
+                provider: "lalamove",
+
+                environment: "test",
+
+                canDispatch: false,
+
+                alreadyExists: result.alreadyExists,
+
+                delivery:
+                    lalamoveManagement.serializeLalamoveDelivery(
+                        result.delivery
+                    )
+            });
+
+        } catch (error) {
+
+            if (error.code ===
+                "LALAMOVE_RESULT_PERSISTENCE_UNCERTAIN") {
+
+                return res.status(503).send({
+
+                    code: error.code,
+
+                    message:
+                        "Contratacao incerta. Nao solicite outro entregador."
+                });
+            }
+
+            return handleError(error, res, next);
+        }
+    };
+
+
+// =====================================
+// SINCRONIZAR ENTREGA LALAMOVE
+// =====================================
+
+const {
+
+    createLalamoveSyncService
+
+} = require(
+    "../services/lalamove/lalamoveSyncService"
+);
+
+const {
+
+    createLalamoveCourierTransport
+
+} = require("../services/lalamove/lalamoveCourier");
+
+module.exports.refreshLalamoveManagementDelivery =
+    async (req, res, next) => {
+
+        try {
+
+            res.set("Cache-Control", "no-store");
+
+            if (
+
+                req.body != null &&
+
+                (
+
+                    typeof req.body !== "object" ||
+
+                    Array.isArray(req.body) ||
+
+                    Object.keys(req.body).length !== 0
+                )
+
+            ) {
+
+                throw orderError(
+
+                    "A sincronizacao nao aceita parametros externos.",
+
+                    400
+                );
+            }
+
+            const context =
+                await getLalamoveManagementContext(req);
+
+            if (
+
+                !context.existing?.providerDeliveryId
+
+            ) {
+
+                throw orderError(
+
+                    "Entrega sem identificador externo confirmado.",
+
+                    409
+                );
+            }
+
+            const transport =
+                createLalamoveCourierTransport({
+
+                    fetchImpl:
+                        globalThis.fetch.bind(globalThis)
+                });
+
+            const service =
+                createLalamoveSyncService({
+
+                    mongoose,
+
+                    Order,
+
+                    Delivery,
+
+                    transport
+                });
+
+            const delivery = await service.sync({
+
+                orderId: context.order._id,
+
+                storeId: context.store._id
+            });
+
+            return res.send({
+
+                provider: "lalamove",
+
+                environment: "test",
+
+                canDispatch: false,
+
+                delivery:
+
+                    lalamoveManagement
+                        .serializeLalamoveDelivery(
+                            delivery
+                        )
+            });
+
+        } catch (error) {
+
+            return handleError(error, res, next);
+        }
+    };
+
+
+// =====================================
+// CANCELAMENTO LALAMOVE - OWNER
+// =====================================
+
+const lalamoveCancellationPolicy = require(
+    "../services/lalamove/lalamoveCancellationPolicy"
+);
+
+const {
+
+    createLalamoveCancellationService
+
+} = require(
+    "../services/lalamove/lalamoveCancellationService"
+);
+
+module.exports.cancelLalamoveManagementDelivery =
+    async (req, res, next) => {
+
+        try {
+
+            res.set("Cache-Control", "no-store");
+
+            if (
+
+                req.body != null &&
+
+                (
+
+                    typeof req.body !== "object" ||
+
+                    Array.isArray(req.body) ||
+
+                    Object.keys(req.body).length !== 0
+                )
+
+            ) {
+
+                throw orderError(
+
+                    "O cancelamento nao aceita parametros externos.",
+
+                    400
+                );
+            }
+
+            const context =
+                await getLalamoveManagementContext(req);
+
+            if (context.user.role !== "owner") {
+
+                throw orderError(
+
+                    "Somente o proprietario pode cancelar a entrega.",
+
+                    403
+                );
+            }
+
+            const transport =
+                createLalamoveOrderTransport({
+
+                    fetchImpl:
+                        globalThis.fetch.bind(globalThis)
+                });
+
+            const service =
+                createLalamoveCancellationService({
+
+                    mongoose,
+
+                    Order,
+
+                    Delivery,
+
+                    transport
+                });
+
+            const result = await service.cancel({
+
+                orderId: context.order._id,
+
+                storeId: context.store._id
+            });
+
+            const confirmed =
+
+                result.delivery.providerStatus ===
+                    "CANCELED";
+
+            return res.status(
+
+                confirmed ? 200 : 202
+
+            ).send({
+
+                provider: "lalamove",
+
+                environment: "test",
+
+                canDispatch: false,
+
+                canCancel: false,
+
+                alreadyRequested:
+                    result.alreadyRequested,
+
+                delivery:
+                    lalamoveManagement.serializeLalamoveDelivery(
+                        result.delivery
+                    )
+            });
+
+        } catch (error) {
+
+            if (
+
+                error.code ===
+                    "LALAMOVE_CANCELLATION_REQUIRES_REVIEW"
+
+            ) {
+
+                return res.status(503).send({
+
+                    code: error.code,
+
+                    message:
+
+                        "Cancelamento nao confirmado. " +
+
+                        "Consulte a situacao. " +
+
+                        "Nao solicite outro entregador."
+                });
+            }
+
             return handleError(error, res, next);
         }
     };

@@ -1,3 +1,6 @@
+const { sendAuthEmail } = require("../utils/customerAuthEmail");
+
+const { getCustomerSessionService } = require("../services/customerSession");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
@@ -6,7 +9,9 @@ const Client = require('../models/clients');
 const LoginCode = require("../models/loginCode");
 const resend = require('../utils/resend')
 
-const { generateCode, hashCode } = require("../utils/loginCode");
+const {
+    createCustomerLoginCodeService
+} = require("../services/customerLoginCode");
 
 const { maskEmail, maskPhone } = require('../utils/masks')
 
@@ -137,34 +142,16 @@ module.exports.checkClient = (req, res, next) => {
         });
       }
     })
-}
-
-module.exports.createClient = (req, res, next) => {
-  const {
-    name,
-    email,
-    password,
-    phone,
-  } = req.body
-
-  console.log(name)
-  bcrypt.hash(password, 10)
-    .then((hash) => Client.create({name, email, password: hash, phone}))
-    .then((user) => res.status(201).send({ _id: user._id, email: user.email, name: user.name }))
     .catch(next);
-}
+};
 
-function createCustomerToken(customer) {
-  return jwt.sign(
-    {
-      _id: customer._id,
-      type: "customer"
-    },
-    process.env.JWT_SECRET,
-    {
-      expiresIn: "7d"
-    }
-  );
+module.exports.createClient =
+    require("./customerRegistration").createClient;
+
+async function createCustomerToken(customer) {
+
+    return getCustomerSessionService()
+        .issue(customer);
 }
 
 module.exports.getCurrentClient = (req, res) => {
@@ -202,7 +189,7 @@ module.exports.loginClientWithPassword = async (req, res, next) => {
       });
     }
 
-    const token = createCustomerToken(customer);
+    const token = await createCustomerToken(customer);
 
     return res.send({ token });
   } catch (error) {
@@ -215,217 +202,210 @@ module.exports.loginClientWithPassword = async (req, res, next) => {
     return next(error);
   }
 };
+
+// =====================================
+// AUTENTICACAO DO CLIENTE POR EMAIL
+// =====================================
+
+function getCustomerLoginCodeService() {
+
+    return createCustomerLoginCodeService({
+
+        LoginCode,
+
+        secret:
+            process.env.CUSTOMER_LOGIN_CODE_SECRET ||
+            process.env.JWT_SECRET,
+
+        async deliver({ customer, code }) {
+
+            const response = await sendAuthEmail(resend, "login", code, {
+
+                from:
+                    "Eskimó Sorveteria <" +
+                    process.env.EMAIL_FROM +
+                    ">",
+
+                to: customer.email,
+
+                subject: "Seu código de acesso - Eskimó Campinho",
+
+                html: [
+                    '<div style="font-family:Arial,sans-serif;max-width:500px;margin:auto">',
+                    '<h2>Seu código de acesso - Eskimó Campinho</h2>',
+                    '<p>Use o código abaixo para entrar na sua conta:</p>',
+                    '<div style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:30px 0">',
+                    code,
+                    '</div>',
+                    '<p>O código expira em 5 minutos.</p>',
+                    '<p>Se você não solicitou este código, ignore este e-mail.</p>',
+                    '</div>'
+                ].join("")
+            });
+
+            if (
+                response?.error ||
+                !response?.data?.id
+            ) {
+
+                throw new Error(
+                    "Falha no envio do codigo."
+                );
+            }
+        }
+    });
+}
+
+// =====================================
+// ENVIAR CODIGO
+// =====================================
+
 module.exports.sendEmailCode = async (
-  req,
-  res,
-  next
+    req,
+    res,
+    next
 ) => {
-  try {
-    const { email } = req.body;
 
-    if (!email) {
-      return res.status(400).send({
-        message: "E-mail é obrigatório"
-      });
+    try {
+
+        const customer = await Client.findOne({
+
+            email: req.body.email
+        });
+
+        const service =
+            getCustomerLoginCodeService();
+
+        const {
+            status,
+            ...body
+        } = await service.issue(customer);
+
+        return res.status(status).send(body);
+
+    } catch (error) {
+
+        return next(error);
     }
-
-    const normalizedEmail = email
-      .trim()
-      .toLowerCase();
-
-    const customer = await Client.findOne({
-      email: normalizedEmail
-    });
-
-    if (!customer) {
-      return res.status(404).send({
-        message: "Cliente não encontrado"
-      });
-    }
-
-    if (!customer.active) {
-      return res.status(403).send({
-        message: "Conta desativada"
-      });
-    }
-
-    // 583291, por exemplo
-    const code = generateCode();
-
-    // transforma o código em hash
-    const codeHash = hashCode(code);
-
-    // remove código anterior
-    await LoginCode.deleteMany({
-      customer: customer._id,
-      type: "email"
-    });
-
-    // salva o novo código
-    await LoginCode.create({
-      customer: customer._id,
-      type: "email",
-      codeHash,
-
-      // 5 minutos
-      expiresAt: new Date(
-        Date.now() + 5 * 60 * 1000
-      )
-    });
-
-    // envia o código
-    const { error } = await resend.emails.send({
-      from: `Eskimó Sorveteria <${process.env.EMAIL_FROM}>`,
-      to: customer.email,
-      subject: "Seu código de acesso",
-      html: `
-        <div
-          style="
-            font-family: Arial, sans-serif;
-            max-width: 500px;
-            margin: auto;
-          "
-        >
-          <h2>
-            Seu código de acesso
-          </h2>
-
-          <p>
-            Use o código abaixo para entrar
-            na sua conta:
-          </p>
-
-          <div
-            style="
-              font-size: 32px;
-              font-weight: bold;
-              letter-spacing: 8px;
-              margin: 30px 0;
-            "
-          >
-            ${code}
-          </div>
-
-          <p>
-            O código expira em 5 minutos.
-          </p>
-
-          <p>
-            Se você não solicitou este código,
-            ignore este e-mail.
-          </p>
-        </div>
-      `
-    });
-
-    if (error) {
-      // se o envio falhou, não deixa código válido no banco
-      await LoginCode.deleteMany({
-        customer: customer._id,
-        type: "email"
-      });
-
-      return res.status(500).send({
-        message: "Não foi possível enviar o código"
-      });
-    }
-
-    return res.send({
-      message: "Código enviado por e-mail"
-    });
-
-  } catch (error) {
-    next(error);
-  }
 };
+
+// =====================================
+// VALIDAR CODIGO
+// =====================================
+
 module.exports.verifyEmailCode = async (
-  req,
-  res,
-  next
+    req,
+    res,
+    next
 ) => {
-  try {
-    const { email, code } = req.body;
 
-    if (!email || !code) {
-      return res.status(400).send({
-        message: "E-mail e código são obrigatórios"
-      });
+    try {
+
+        const {
+            email,
+            code
+        } = req.body;
+
+        const customer =
+            await Client.findOne({ email });
+
+        const service =
+            getCustomerLoginCodeService();
+
+        const result =
+            await service.verify(
+                customer,
+                code
+            );
+
+        if (!result.verified) {
+
+            return res.status(result.status).send({
+
+                code: result.code,
+
+                message: result.message
+            });
+        }
+
+        // Conferir novamente a situacao da conta
+        // antes de emitir o token.
+
+        const activeCustomer =
+            await Client.findOne({
+
+                _id: customer._id,
+
+                active: true
+            });
+
+        if (!activeCustomer) {
+
+            return res.status(403).send({
+
+                message: "Conta desativada."
+            });
+        }
+
+        if (
+
+            (activeCustomer.passwordVersion ?? 0) !==
+            (customer.passwordVersion ?? 0)
+
+        ) {
+
+            return res.status(401).send({
+
+                code: "LOGIN_CODE_INVALID",
+
+                message:
+                    "Solicite um novo código de acesso."
+            });
+        }
+
+        const token = await createCustomerToken(activeCustomer);
+
+        return res.send({
+
+            token
+        });
+
+    } catch (error) {
+
+        return next(error);
     }
+};
 
-    // exatamente 6 números
-    if (!/^\d{6}$/.test(code)) {
-      return res.status(400).send({
-        message: "O código deve conter 6 números"
-      });
+
+// =====================================
+// ENCERRAR SESSAO DO CLIENTE
+// =====================================
+
+module.exports.logoutCustomer = async (
+    req,
+    res
+) => {
+
+    try {
+
+        await getCustomerSessionService()
+            .revoke(req.customerSession);
+
+        return res.send({
+
+            message:
+                "Sessao encerrada com sucesso."
+        });
+
+    } catch {
+
+        return res.status(503).send({
+
+            code:
+                "CUSTOMER_LOGOUT_UNAVAILABLE",
+
+            message:
+                "Nao foi possivel encerrar a sessao no servidor."
+        });
     }
-
-    const normalizedEmail = email
-      .trim()
-      .toLowerCase();
-
-    const customer = await Client.findOne({
-      email: normalizedEmail
-    });
-
-    if (!customer) {
-      return res.status(401).send({
-        message: "Código inválido"
-      });
-    }
-
-    const loginCode = await LoginCode.findOne({
-      customer: customer._id,
-      type: "email"
-    });
-
-    if (!loginCode) {
-      return res.status(401).send({
-        message: "Código inválido ou expirado"
-      });
-    }
-
-    // verifica se expirou
-    if (loginCode.expiresAt < new Date()) {
-      await loginCode.deleteOne();
-
-      return res.status(401).send({
-        message: "Código expirado"
-      });
-    }
-
-    // máximo de 5 tentativas
-    if (loginCode.attempts >= 5) {
-      await loginCode.deleteOne();
-
-      return res.status(429).send({
-        message: "Limite de tentativas atingido"
-      });
-    }
-
-    const receivedCodeHash = hashCode(code);
-
-    // código errado
-    if (
-      receivedCodeHash !== loginCode.codeHash
-    ) {
-      loginCode.attempts += 1;
-
-      await loginCode.save();
-
-      return res.status(401).send({
-        message: "Código incorreto"
-      });
-    }
-
-    await loginCode.deleteOne();
-
-    const token = createCustomerToken(customer);
-
-    return res.send({
-      token
-    });
-
-  } catch (error) {
-    next(error);
-  }
 };

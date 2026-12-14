@@ -1,3 +1,13 @@
+const {
+
+    validId,
+
+    getAuthorizedOrderStores,
+
+    restrictOrderStore
+
+} = require("../utils/authorizedOrderStores");
+
 const mongoose = require("mongoose");
 
 const Order = require("../models/orders");
@@ -34,8 +44,29 @@ module.exports.getOrders = async (
       }
     };
 
-    if (storeId) {
-      filter.store = storeId;
+    const authorizedStores =
+      await getAuthorizedOrderStores(
+        req.authenticatedUser
+      );
+
+    filter.store = restrictOrderStore(
+      authorizedStores,
+      storeId
+    );
+
+    if (
+
+      (channel !== undefined &&
+        typeof channel !== "string") ||
+
+      (status !== undefined &&
+        typeof status !== "string")
+
+    ) {
+
+      return res.status(400).send({
+        message: "Filtros de pedidos inválidos."
+      });
     }
 
     if (channel) {
@@ -76,11 +107,25 @@ module.exports.getOrderById = async (
   next
 ) => {
   try {
+
+    if (!validId(req.params.orderId)) {
+
+      return res.status(400).send({
+        message: "Identificador do pedido inválido."
+      });
+    }
+
+    const authorizedStores =
+      await getAuthorizedOrderStores(
+        req.authenticatedUser
+      );
     const order =
       await Order.findOne({
           _id: req.params.orderId,
 
-          paymentSchemaVersion: {
+            store: { $in: authorizedStores },
+
+            paymentSchemaVersion: {
               $ne: 2
           }
       })
@@ -141,11 +186,24 @@ module.exports.createOrder = async (
     // VALIDAÇÕES BÁSICAS
     // =====================================
 
-    if (!storeId) {
+    if (!validId(storeId)) {
+
       return res.status(400).send({
-        message:
-          "A loja é obrigatória"
+        message: "A loja é obrigatória e deve ser válida."
       });
+    }
+
+    if (channel === "store") {
+
+      const authorizedStores =
+        await getAuthorizedOrderStores(
+          req.authenticatedUser
+        );
+
+      restrictOrderStore(
+        authorizedStores,
+        storeId
+      );
     }
 
     if (
@@ -701,6 +759,18 @@ module.exports.updateOrderStatus = async (
   next
 ) => {
   try {
+
+    if (!validId(req.params.orderId)) {
+
+      return res.status(400).send({
+        message: "Identificador do pedido inválido."
+      });
+    }
+
+    const authorizedStores =
+      await getAuthorizedOrderStores(
+        req.authenticatedUser
+      );
     const {
       status
     } = req.body;
@@ -727,6 +797,8 @@ module.exports.updateOrderStatus = async (
     const order = await Order.findOneAndUpdate(
         {
             _id: req.params.orderId,
+
+            store: { $in: authorizedStores },
 
             paymentSchemaVersion: {
                 $ne: 2
@@ -766,6 +838,43 @@ module.exports.cancelOrder = async (
   next
 ) => {
 
+  let authorizedStores;
+
+  try {
+
+    if (!validId(req.params.orderId)) {
+
+      return res.status(400).send({
+        message: "Identificador do pedido inválido."
+      });
+    }
+
+    authorizedStores =
+      await getAuthorizedOrderStores(
+        req.authenticatedUser
+      );
+
+    const existing = await Order.exists({
+
+      _id: req.params.orderId,
+
+      store: { $in: authorizedStores },
+
+      paymentSchemaVersion: { $ne: 2 }
+    });
+
+    if (!existing) {
+
+      return res.status(404).send({
+        message: "Pedido não encontrado."
+      });
+    }
+
+  } catch (error) {
+
+    return next(error);
+  }
+
   const session =
     await mongoose.startSession();
 
@@ -787,6 +896,8 @@ module.exports.cancelOrder = async (
 
         const order = await Order.findOne({
             _id: req.params.orderId,
+
+            store: { $in: authorizedStores },
 
             paymentSchemaVersion: {
                 $ne: 2

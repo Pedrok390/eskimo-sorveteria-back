@@ -1,8 +1,10 @@
+const { validateOnlineItems } = require("../utils/onlineCartSecurity");
+
 
 const mongoose = require("mongoose");
 
 const calculateCart = require("../utils/calculateCart");
-const { createUberQuote } = require("../services/uber/uberQuotes");
+const { quoteForCheckoutPreview } = require("../services/delivery/checkoutDeliveryPreview");
 
 module.exports.quoteDelivery = async (req, res, next) => {
     const { storeId, addressId, items } = req.body || {};
@@ -16,18 +18,12 @@ module.exports.quoteDelivery = async (req, res, next) => {
         });
     }
 
-    if (
-        !Array.isArray(items) ||
-        items.length === 0 ||
-        items.length > 50 ||
-        !items.every((item) =>
-            mongoose.isValidObjectId(item.productId) &&
-            Number.isInteger(item.quantity) &&
-            item.quantity >= 1 &&
-            item.quantity <= 100
-        )
-    ) {
+    const itemValidation = validateOnlineItems(items);
+
+    if (!itemValidation.valid) {
+
         return res.status(400).send({
+            code: itemValidation.code,
             message: "Itens do carrinho inválidos"
         });
     }
@@ -47,7 +43,7 @@ module.exports.quoteDelivery = async (req, res, next) => {
         // de solicitar uma cotação externa.
         await calculateCart({
             storeId,
-            items,
+            items: itemValidation.items,
             channel: "online",
             deliveryFee: 0
         });
@@ -60,12 +56,29 @@ module.exports.quoteDelivery = async (req, res, next) => {
     let quote;
 
     try {
-        quote = await createUberQuote({
+        quote = await quoteForCheckoutPreview({
             storeId,
+            customerId: String(req.client._id),
             dropoffAddress: address.toObject()
         });
     } catch (error) {
-        console.error("Falha na cotação da Uber:", error.message);
+
+        if (error.code === "DELIVERY_UNAVAILABLE") {
+
+            return res.status(409).send({
+
+                code: error.code,
+
+                message: error.message,
+
+                retryAfterSeconds: 60
+            });
+        }
+
+        console.error(
+            "Falha na cotacao de entrega:",
+            error.code || error.name
+        );
 
         if (/address_undeliverable/i.test(error.message)) {
             return res.status(422).send({
@@ -98,13 +111,15 @@ module.exports.quoteDelivery = async (req, res, next) => {
         // obtido diretamente da Uber.
         const cartCalculation = await calculateCart({
             storeId,
-            items,
+            items: itemValidation.items,
             channel: "online",
             deliveryFee: quote.feeInCents / 100
         });
 
         return res.send({
-            provider: "uber_direct",
+            provider: quote.provider,
+
+            previewOnly: quote.previewOnly === true,
             quoteId: quote.quoteId,
             currency: "BRL",
             deliveryFee: quote.feeInCents / 100,

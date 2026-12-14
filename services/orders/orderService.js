@@ -461,6 +461,57 @@ async function createOrderFromCheckout({
             // RESERVAR O CHECKOUT
             // =====================================
 
+            if (
+
+                checkout.delivery?.provider === "lalamove" ||
+
+                process.env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED === "true"
+
+            ) {
+
+                const {
+
+                    assertOnlineCheckoutAllowed
+
+                } = require(
+                    "../stores/onlineCheckoutAccess"
+                );
+
+                const {
+
+                    assertLalamovePayableQuote
+
+                } = require(
+                    "../lalamove/lalamovePayableQuotePolicy"
+                );
+
+                assertOnlineCheckoutAllowed(
+
+                    store,
+
+                    new Date(),
+
+                    {
+
+                        customerId: checkout.client,
+
+                        expectedProvider:
+                            checkout.delivery?.provider
+                    }
+                );
+
+                if (checkout.delivery?.provider === "lalamove") {
+
+                    assertLalamovePayableQuote({
+
+                        delivery: checkout.delivery,
+
+                        expiresAt:
+                            checkout.delivery.expiresAt
+                    });
+                }
+            }
+
             const submittedCheckout =
                 await Checkout.findOneAndUpdate(
 

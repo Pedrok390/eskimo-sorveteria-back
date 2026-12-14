@@ -1,69 +1,37 @@
 
+"use strict";
+
+const mongoose = require("mongoose");
+
 const Store = require("../../models/stores");
 
 const {
     getUberAccessToken
 } = require("./uberAuth");
 
+const {
+    quoteError,
+    validateUberQuoteEnvironment,
+    normalizeUberAddress,
+    normalizeUberQuote
+} = require("./uberQuotePolicy");
+
 const UBER_API_URL =
     "https://api.uber.com";
 
 // =====================================
-// FORMATAR ENDEREÇO
+// FORMATAR ENDERECO
 // =====================================
 
 function formatUberAddress(address) {
 
-    const requiredFields = [
-        "street",
-        "number",
-        "city",
-        "state",
-        "zipCode"
-    ];
-
-    for (const field of requiredFields) {
-
-        if (
-            !String(address?.[field] ?? "").trim()
-        ) {
-
-            throw new Error(
-                `Endereço incompleto: ${field}`
-            );
-        }
-    }
-
-    const streetLine =
-        `${address.street}, ${address.number}`;
-
-    const extraLine = [
-        address.complement,
-        address.neighborhood
-    ]
-        .filter(Boolean)
-        .join(" - ");
-
-    return JSON.stringify({
-
-        street_address: [
-            streetLine,
-            extraLine
-        ],
-
-        city: address.city,
-
-        state: address.state,
-
-        zip_code: String(address.zipCode)
-            .replace(/\D/g, ""),
-
-        country: "BR"
-    });
+    return JSON.stringify(
+        normalizeUberAddress(address)
+    );
 }
 
 // =====================================
-// CRIAR COTAÇÃO UBER
+// CRIAR COTACAO
 // =====================================
 
 async function createUberQuote({
@@ -74,30 +42,32 @@ async function createUberQuote({
 
 }) {
 
-    if (!storeId || !dropoffAddress) {
+    const customerId =
+        validateUberQuoteEnvironment();
 
-        throw new Error(
-            "Loja e endereço de entrega são obrigatórios"
+    if (
+
+        !mongoose.isObjectIdOrHexString(storeId) ||
+
+        !dropoffAddress
+
+    ) {
+
+        throw quoteError(
+            "Loja ou endereco de entrega invalido.",
+            400,
+            "UBER_ADDRESS_INVALID"
         );
     }
 
-    const store =
-        await Store.findById(storeId);
+    const store = await Store.findById(storeId);
 
     if (!store || !store.active) {
 
-        throw new Error(
-            "Loja não encontrada ou inativa"
-        );
-    }
-
-    const customerId =
-        process.env.UBER_CUSTOMER_ID;
-
-    if (!customerId) {
-
-        throw new Error(
-            "UBER_CUSTOMER_ID não configurado"
+        throw quoteError(
+            "Loja nao encontrada ou inativa.",
+            404,
+            "UBER_STORE_INVALID"
         );
     }
 
@@ -110,73 +80,90 @@ async function createUberQuote({
     const token =
         await getUberAccessToken();
 
-    const response = await fetch(
+    let response;
+    let data;
 
-        `${UBER_API_URL}/v1/customers/${encodeURIComponent(customerId)}/delivery_quotes`,
+    try {
 
-        {
-            method: "POST",
+        response = await fetch(
 
-            headers: {
-                Authorization: `Bearer ${token}`,
-                "Content-Type": "application/json"
-            },
+            UBER_API_URL +
 
-            body: JSON.stringify({
+                "/v1/customers/" +
 
-                pickup_address: pickupAddress,
+                encodeURIComponent(customerId) +
 
-                dropoff_address: destinationAddress
-            }),
+                "/delivery_quotes",
 
-            signal: AbortSignal.timeout(15000)
-        }
-    );
+            {
+                method: "POST",
 
-    const data = await response.json();
+                headers: {
+
+                    Authorization: "Bearer " + token,
+
+                    "Content-Type": "application/json",
+
+                    Accept: "application/json"
+                },
+
+                body: JSON.stringify({
+
+                    pickup_address: pickupAddress,
+
+                    dropoff_address: destinationAddress
+                }),
+
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        data = await response.json();
+
+    } catch {
+
+        throw quoteError(
+            "Falha de comunicacao com a Uber.",
+            502,
+            "UBER_QUOTE_COMMUNICATION_FAILED"
+        );
+    }
 
     if (!response.ok) {
 
-        const errorCode =
-            data.code || data.error || "unknown";
+        const code = data?.code || data?.error;
 
-        throw new Error(
-            `Erro na cotação Uber (${response.status}): ${errorCode}`
+        const safeCode =
+
+            typeof code === "string" &&
+
+            /^[a-zA-Z0-9_-]{1,80}$/.test(code)
+
+                ? code
+
+                : "unknown";
+
+        const error = quoteError(
+
+            "Erro na cotacao Uber (" +
+
+                response.status +
+
+                "): " +
+
+                safeCode,
+
+            502,
+
+            safeCode
         );
+
+        error.providerStatus = response.status;
+
+        throw error;
     }
 
-    if (
-        !data.id ||
-        !Number.isSafeInteger(data.fee) ||
-        data.fee < 0
-    ) {
-
-        throw new Error(
-            "Resposta de cotação inválida da Uber"
-        );
-    }
-
-    return {
-
-        quoteId: data.id,
-
-        feeInCents: data.fee,
-
-        currency: (
-            data.currency_type ||
-            data.currency ||
-            ""
-        ).toUpperCase(),
-
-        durationMinutes:
-            data.duration,
-
-        pickupDurationMinutes:
-            data.pickup_duration,
-
-        expiresAt:
-            data.expires
-    };
+    return normalizeUberQuote(data);
 }
 
 module.exports = {
@@ -184,5 +171,4 @@ module.exports = {
     createUberQuote,
 
     formatUberAddress
-
 };

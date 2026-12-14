@@ -203,7 +203,21 @@ async function startOnlineCheckout({
     // Um checkout antigo sem cobranca iniciada
     // nao autoriza gerar Pix fora do expediente.
 
-    await confirmOnlineCheckoutAllowed(storeId);
+    await confirmOnlineCheckoutAllowed(
+
+        storeId,
+
+        {
+
+            checkoutContext: {
+
+                customerId: checkout.client,
+
+                expectedProvider:
+                    checkout.delivery?.provider
+            }
+        }
+    );
 
     const order =
         await createOrderFromCheckout({

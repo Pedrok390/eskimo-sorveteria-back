@@ -10,6 +10,12 @@ const {
     toCents
 } = require("../../utils/money");
 
+const {
+
+    renewLalamovePaidQuote
+
+} = require("../lalamove/lalamovePaidQuote");
+
 function quoteError(message) {
     return Object.assign(
         new Error(message),
@@ -71,6 +77,18 @@ async function ensureValidDeliveryQuote({
             status: "not_required",
             order
         };
+    }
+
+    if (order.delivery.provider === "lalamove") {
+
+        return renewLalamovePaidQuote({
+
+            order,
+
+            Order,
+
+            Delivery
+        });
     }
 
     const legacyFeeReview =

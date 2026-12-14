@@ -22,6 +22,28 @@ const pixLimiter = rateLimit({
         `customer:${req.client._id.toString()}`
 });
 
+
+
+const pixReadLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 60,
+
+    standardHeaders: "draft-7",
+
+    legacyHeaders: false,
+
+    keyGenerator: req =>
+        "customer:" + String(req.client._id),
+
+    message: {
+        code: "PIX_READ_RATE_LIMIT",
+        message:
+            "Muitas consultas de pagamento. Aguarde alguns instantes."
+    }
+});
+
 router.post(
     "/",
     customerAuth,
@@ -32,12 +54,14 @@ router.post(
 router.get(
     "/request/:requestId",
     customerAuth,
+    pixReadLimiter,
     getPixCheckoutByRequestId
 );
 
 router.get(
     "/:checkoutId",
     customerAuth,
+    pixReadLimiter,
     getPixCheckout
 );
 

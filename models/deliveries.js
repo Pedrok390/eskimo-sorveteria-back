@@ -244,6 +244,16 @@ const deliverySchema = new mongoose.Schema(
 
         // CONTROLE DA INTEGRAÇÃO
 
+        // Intencao persistida antes do DELETE.
+        // Nunca remover automaticamente.
+
+        lalamoveCancellationRequestedAt: {
+
+            type: Date,
+
+            default: null
+        },
+
         dispatchStartedAt: {
             type: Date,
             required: true

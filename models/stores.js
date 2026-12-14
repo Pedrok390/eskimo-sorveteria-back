@@ -154,6 +154,36 @@ const storeSchema = new mongoose.Schema(
             validate: Number.isSafeInteger
         },
 
+        deliverySettings: {
+
+            provider: {
+
+                type: String,
+
+                enum: ["uber_direct", "ifood", "lalamove"],
+
+                default: "uber_direct"
+            },
+
+            enabled: {
+
+                type: Boolean,
+
+                default: true
+            },
+
+            revision: {
+
+                type: Number,
+
+                default: 0,
+
+                min: 0,
+
+                validate: Number.isSafeInteger
+            }
+        },
+
         onlineOrderSettings: {
             serviceFee: {
                 enabled: {

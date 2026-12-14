@@ -126,6 +126,83 @@ async function claimAttempt({
                 );
             }
 
+            if (
+
+                order.delivery?.provider === "lalamove" ||
+
+                process.env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED === "true"
+
+            ) {
+
+                const Store =
+                    require("../../models/stores");
+
+                const {
+
+                    assertOnlineCheckoutAllowed
+
+                } = require(
+                    "../stores/onlineCheckoutAccess"
+                );
+
+                const {
+
+                    assertLalamovePayableQuote
+
+                } = require(
+                    "../lalamove/lalamovePayableQuotePolicy"
+                );
+
+                const store =
+                    await Store.findById(
+                        order.store
+                    ).session(session);
+
+                assertOnlineCheckoutAllowed(
+
+                    store,
+
+                    new Date(),
+
+                    {
+
+                        customerId: order.client,
+
+                        expectedProvider:
+                            order.delivery?.provider
+                    }
+                );
+
+                if (order.delivery?.provider === "lalamove") {
+
+                    if (
+
+                        order.paymentStatus !==
+                            ORDER_PAYMENT_STATUS.UNPAID ||
+
+                        order.fulfillmentMethod !== "delivery" ||
+
+                        order.delivery.status !== "quoted" ||
+
+                        order.delivery.deliveryId
+
+                    ) {
+
+                        throw processorError(
+                            "Pedido Lalamove indisponivel para pagamento."
+                        );
+                    }
+
+                    assertLalamovePayableQuote({
+
+                        delivery: order.delivery,
+
+                        expiresAt:
+                            order.delivery.quoteExpiresAt
+                    });
+                }
+            }
+
             const payment = await Payment.findOne({
                 _id: paymentId,
                 order: order._id,
@@ -246,7 +323,14 @@ async function processIntegratedPayment({
 
     // REGISTRAR INÍCIO DO ENVIO
 
-    await confirmOnlineCheckoutAllowed(storeId);
+    if (
+
+        process.env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED !== "true"
+
+    ) {
+
+        await confirmOnlineCheckoutAllowed(storeId);
+    }
 
     const attempt = await claimAttempt({
 

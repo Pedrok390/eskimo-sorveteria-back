@@ -1,3 +1,5 @@
+const { validateOnlineItems } = require("../utils/onlineCartSecurity");
+
 
 const mongoose = require("mongoose");
 const { createHmac } = require("node:crypto");
@@ -20,8 +22,8 @@ const {
 } = require("../utils/cpf");
 
 const {
-    createUberQuote
-} = require("../services/uber/uberQuotes");
+    quoteForNewDelivery
+} = require("../services/delivery/deliveryProvider");
 
 const {
     createPixPayment
@@ -118,7 +120,7 @@ module.exports.createPixCheckout = async (
                 message: "Dados do checkout inválidos"
             });
         }
-        
+
         if (
             !Number.isSafeInteger(expectedAmountInCents) ||
             expectedAmountInCents <= 0
@@ -145,19 +147,12 @@ module.exports.createPixCheckout = async (
         // VALIDAR ITENS
         // =================================
 
-        if (
-            !Array.isArray(items) ||
-            items.length === 0 ||
-            items.length > 50 ||
-            !items.every((item) =>
-                item &&
-                mongoose.isValidObjectId(item.productId) &&
-                Number.isInteger(item.quantity) &&
-                item.quantity >= 1 &&
-                item.quantity <= 100
-            )
-        ) {
+        const itemValidation = validateOnlineItems(items);
+
+        if (!itemValidation.valid) {
+
             return res.status(400).send({
+                code: itemValidation.code,
                 message: "Carrinho inválido"
             });
         }
@@ -166,7 +161,7 @@ module.exports.createPixCheckout = async (
         // NORMALIZAR ITENS
         // =================================
 
-        const normalizedItems = items.map((item) => ({
+        const normalizedItems = itemValidation.items.map((item) => ({
             productId:
                 String(item.productId).toLowerCase(),
 
@@ -273,12 +268,23 @@ module.exports.createPixCheckout = async (
         let quote;
 
         try {
-            quote = await createUberQuote({
+            quote = await quoteForNewDelivery({
                 storeId,
                 dropoffAddress: address.toObject()
             });
 
-        } catch {
+        } catch (error) {
+
+            if (error.code === "DELIVERY_UNAVAILABLE") {
+
+                return res.status(409).send({
+
+                    code: error.code,
+
+                    message: error.message
+                });
+            }
+
             return res.status(502).send({
                 message:
                     "Não foi possível consultar a entrega"
@@ -305,7 +311,7 @@ module.exports.createPixCheckout = async (
         // CALCULAR TOTAL COM FRETE
         // =================================
 
-        
+
         const calculated = await calculateCart({
             storeId,
             items: normalizedItems,
@@ -356,6 +362,15 @@ module.exports.createPixCheckout = async (
 
         await confirmOnlineCheckoutAllowed(storeId);
 
+        if (quoteExpiration <= Date.now()) {
+
+            return res.status(409).send({
+                code: "DELIVERY_QUOTE_EXPIRED",
+                message: "A cota\u00e7\u00e3o de entrega expirou. Atualize o frete."
+            });
+        }
+
+
         let checkout;
 
         try {
@@ -374,7 +389,7 @@ module.exports.createPixCheckout = async (
                 amountInCents,
 
                 delivery: {
-                    provider: "uber_direct",
+                    provider: quote.provider,
                     quoteId: quote.quoteId,
 
                     expiresAt:

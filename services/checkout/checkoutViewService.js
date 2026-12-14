@@ -39,11 +39,29 @@ async function findCustomerCheckout({
 
 }) {
 
+    if (!mongoose.isObjectIdOrHexString(clientId)) {
+
+        throw checkoutViewError(
+            "Cliente n\u00e3o autenticado",
+            401
+        );
+    }
+
+    const storeId = process.env.MP_TEST_STORE_ID;
+
+    if (!mongoose.isObjectIdOrHexString(storeId)) {
+
+        throw checkoutViewError(
+            "Checkout indispon\u00edvel neste ambiente",
+            503
+        );
+    }
+
     const filter = {
 
         client: clientId,
 
-        store: process.env.MP_TEST_STORE_ID,
+        store: storeId,
 
         channel: "online"
 
@@ -52,7 +70,7 @@ async function findCustomerCheckout({
     if (checkoutId) {
 
         if (
-            !mongoose.isValidObjectId(checkoutId)
+            !mongoose.isObjectIdOrHexString(checkoutId)
         ) {
 
             throw checkoutViewError(

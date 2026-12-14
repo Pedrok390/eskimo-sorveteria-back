@@ -230,6 +230,41 @@ function insertRecord(records, data) {
     return record;
 }
 
+const fixtureSessionToken =
+    crypto.randomBytes(48).toString("hex");
+
+const fixtureSessionId =
+    crypto.randomUUID();
+
+installMock("../services/customerSession", {
+
+    getCustomerSessionService() {
+
+        return {
+
+            async authenticate(token) {
+
+                // Apenas a sessao exclusiva deste teste
+                // pode ser autenticada.
+
+                if (token !== fixtureSessionToken) {
+
+                    return null;
+                }
+
+                return {
+
+                    customerId: CLIENT,
+
+                    sessionId: fixtureSessionId,
+
+                    passwordVersion: 0
+                };
+            }
+        };
+    }
+});
+
 installMock("../models/stores", {
 
     async findById(id) {
@@ -803,6 +838,54 @@ installMock(
 // CARREGAR ROTAS E SERVICOS REAIS
 // =====================================
 
+const originalRateLimitModule =
+    require("express-rate-limit");
+
+const checkoutTestLimiters = [];
+
+installMock("express-rate-limit", {
+
+    ...originalRateLimitModule,
+
+    rateLimit(options) {
+
+        // Utilizar o limitador verdadeiro, com
+        // todas as configuracoes originais.
+
+        const limiter =
+            originalRateLimitModule.rateLimit(options);
+
+        assert.equal(
+
+            typeof limiter.resetKey,
+
+            "function"
+        );
+
+        checkoutTestLimiters.push(limiter);
+
+        return limiter;
+    }
+});
+
+async function resetCheckoutHttpLimits() {
+
+    assert.ok(
+
+        checkoutTestLimiters.length > 0,
+
+        "Limitadores HTTP nao localizados"
+    );
+
+    for (const limiter of checkoutTestLimiters) {
+
+        await limiter.resetKey(
+
+            "customer:" + String(CLIENT)
+        );
+    }
+}
+
 const v2Router =
     require("../routes/checkoutV2");
 
@@ -918,7 +1001,9 @@ test(
                 "http://127.0.0.1:" +
                 server.address().port;
 
-            const token = jwt.sign({
+            const token = fixtureSessionToken;
+
+            const obsoleteToken = jwt.sign({
 
                 _id: CLIENT,
 
@@ -941,6 +1026,8 @@ test(
 
                     authorized = true,
 
+                    bearerToken = token,
+
                     method = body ? "POST" : "GET"
 
                 } = {}
@@ -962,7 +1049,7 @@ test(
                                 ? {
 
                                     Authorization:
-                                        "Bearer " + token
+                                        "Bearer " + bearerToken
                                 }
 
                                 : {}),
@@ -990,9 +1077,187 @@ test(
 
                     status: response.status,
 
-                    data: await response.json()
+                    data: response.status === 429
+
+                        ? {
+                            message: await response.text()
+                        }
+
+                        : await response.json()
                 };
             }
+
+await t.test(
+
+                "Checkout rejeita sessao invalida e token antigo",
+
+                async () => {
+
+                    openStore();
+
+                    const before =
+                        structuredClone(calls);
+
+                    for (const route of [
+
+                        "/checkout/v2",
+
+                        "/checkout/pix"
+
+                    ]) {
+
+                        const invalid = await request(
+
+                            route,
+
+                            payload(),
+
+                            {
+
+                                bearerToken:
+                                    "invalid-session-token"
+                            }
+                        );
+
+                        assert.equal(
+                            invalid.status,
+                            401
+                        );
+
+                        assert.equal(
+
+                            invalid.data.code,
+
+                            "CUSTOMER_SESSION_INVALID"
+                        );
+
+                        const obsolete = await request(
+
+                            route,
+
+                            payload(),
+
+                            {
+
+                                bearerToken:
+                                    obsoleteToken
+                            }
+                        );
+
+                        assert.equal(
+                            obsolete.status,
+                            401
+                        );
+
+                        assert.equal(
+
+                            obsolete.data.code,
+
+                            "CUSTOMER_SESSION_INVALID"
+                        );
+
+                        const missing = await request(
+
+                            route,
+
+                            payload(),
+
+                            {
+
+                                authorized: false
+                            }
+                        );
+
+                        assert.equal(
+                            missing.status,
+                            401
+                        );
+                    }
+
+                    assert.deepEqual(
+                        calls,
+                        before
+                    );
+                }
+            );
+
+
+            await t.test(
+
+                "iFood experimental nao permite iniciar pagamento",
+
+                async () => {
+
+                    openStore();
+
+                    const before =
+                        structuredClone(calls);
+
+                    const previous =
+                        store.deliverySettings;
+
+                    store.deliverySettings = {
+
+                        provider: "ifood",
+
+                        enabled: false,
+
+                        revision: 1
+                    };
+
+                    try {
+
+                        for (const route of [
+
+                            "/checkout/v2",
+
+                            "/checkout/pix"
+
+                        ]) {
+
+                            const result = await request(
+
+                                route,
+
+                                payload()
+                            );
+
+                            assert.equal(
+
+                                result.status,
+
+                                409,
+
+                                JSON.stringify(result.data)
+                            );
+
+                            assert.equal(
+
+                                result.data.code,
+
+                                "DELIVERY_UNAVAILABLE"
+                            );
+                        }
+
+                        assert.deepEqual(
+                            calls,
+                            before
+                        );
+
+                    } finally {
+
+                        if (previous === undefined) {
+
+                            delete store.deliverySettings;
+
+                        } else {
+
+                            store.deliverySettings =
+                                previous;
+                        }
+                    }
+                }
+            );
 
             // =====================================
             // LOJA FECHADA
@@ -1309,6 +1574,8 @@ test(
                         const before =
                             structuredClone(calls);
 
+                        await resetCheckoutHttpLimits();
+
                         closeDuringQuote = true;
 
                         try {
@@ -1429,6 +1696,78 @@ test(
 
                         assert.equal(result.status, 401);
                     }
+                }
+            );
+
+
+            await t.test(
+
+                "Limite original de cinco checkouts permanece ativo",
+
+                async () => {
+
+                    closeStore();
+
+                    await resetCheckoutHttpLimits();
+
+                    const before =
+                        structuredClone(calls);
+
+                    for (const route of [
+
+                        "/checkout/v2",
+
+                        "/checkout/pix"
+
+                    ]) {
+
+                        for (let index = 0; index < 5; index++) {
+
+                            const result = await request(
+
+                                route,
+
+                                payload()
+                            );
+
+                            assert.equal(
+
+                                result.status,
+
+                                409
+                            );
+
+                            assert.equal(
+
+                                result.data.code,
+
+                                "ONLINE_STORE_CLOSED"
+                            );
+                        }
+
+                        const blocked = await request(
+
+                            route,
+
+                            payload()
+                        );
+
+                        assert.equal(
+
+                            blocked.status,
+
+                            429,
+
+                            "Sexta solicitacao deveria ser bloqueada"
+                        );
+                    }
+
+                    assert.deepEqual(
+
+                        calls,
+
+                        before
+                    );
                 }
             );
 

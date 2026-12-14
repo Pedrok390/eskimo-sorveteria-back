@@ -1,3 +1,5 @@
+const { verifyMercadoPagoSignature } = require("../utils/mercadoPagoWebhookSignature");
+
 
 const {
     createHmac,
@@ -22,68 +24,13 @@ const {
 
 function validateSignature(req) {
 
-    const secret =
-        process.env.MP_WEBHOOK_SECRET;
+    return Boolean(verifyMercadoPagoSignature(
 
-    const signature =
-        req.get("x-signature");
+        req,
 
-    const requestId =
-        req.get("x-request-id");
+        process.env.MP_WEBHOOK_SECRET
 
-    const paymentId =
-        req.query["data.id"];
-
-    if (
-        !secret ||
-        !signature ||
-        !requestId ||
-        typeof paymentId !== "string" ||
-        !/^\d+$/.test(paymentId)
-    ) {
-        return false;
-    }
-
-    let ts = "";
-    let receivedHash = "";
-
-    for (const part of signature.split(",")) {
-
-        const [key, value] = part.trim()
-            .split("=");
-
-        if (key === "ts") {
-            ts = value;
-        }
-
-        if (key === "v1") {
-            receivedHash = value;
-        }
-    }
-
-    if (
-        !/^\d+$/.test(ts) ||
-        !/^[a-f0-9]{64}$/i.test(receivedHash)
-    ) {
-        return false;
-    }
-
-    const manifest =
-        `id:${paymentId};` +
-        `request-id:${requestId};` +
-        `ts:${ts};`;
-
-    const calculatedHash = createHmac(
-        "sha256",
-        secret
-    )
-        .update(manifest)
-        .digest("hex");
-
-    return timingSafeEqual(
-        Buffer.from(calculatedHash, "hex"),
-        Buffer.from(receivedHash, "hex")
-    );
+    ));
 }
 
 // =====================================

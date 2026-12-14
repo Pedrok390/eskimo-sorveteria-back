@@ -89,6 +89,8 @@ const pdvSalesRouter = require(
 
 const app = express();
 
+app.disable("x-powered-by");
+
 // =====================================
 // MIDDLEWARES
 // =====================================
@@ -165,15 +167,7 @@ app.use((req, res) => {
 // TRATAMENTO DE ERROS
 // =====================================
 
-app.use((err, req, res, next) => {
-    console.error(err);
-
-    res.status(err.statusCode || 500).send({
-        message:
-            err.message ||
-            "Erro interno do servidor"
-    });
-});
+app.use(require("./middlewares/apiErrorHandler"));
 
 // =====================================
 // INICIAR SERVIDOR
@@ -185,7 +179,23 @@ async function startServer() {
 
     console.log("MongoDB conectado");
 
-    const httpServer = app.listen(runtimeConfig.port, () => {
+    const localLalamoveApproval =
+
+        process.env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED === "true" ||
+
+        process.env.LALAMOVE_SANDBOX_DISPATCH_ENABLED === "true";
+
+    const httpServer = app.listen(
+
+        runtimeConfig.port,
+
+        ...(localLalamoveApproval
+
+            ? ["127.0.0.1"]
+
+            : []),
+
+        () => {
         console.log("Servidor rodando na porta " + runtimeConfig.port);
     });
 

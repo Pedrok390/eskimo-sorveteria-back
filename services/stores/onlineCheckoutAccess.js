@@ -4,12 +4,23 @@
 const Store = require("../../models/stores");
 
 const {
+
+    assertNewDeliveryAllowed,
+
+    readDeliverySettings,
+
+    deliveryError
+
+} = require("../delivery/deliverySettingsPolicy");
+
+const {
     evaluateOnlineHours
 } = require("./onlineHours");
 
 function assertOnlineCheckoutAllowed(
     store,
-    now = new Date()
+    now = new Date(),
+    checkoutContext = null
 ) {
 
     const status =
@@ -49,6 +60,93 @@ function assertOnlineCheckoutAllowed(
         );
     }
 
+
+    // O checkout online atual utiliza entrega.
+    // Pagamentos ja enviados continuam consultaveis
+    // pelos fluxos existentes de recuperacao.
+
+    const env =
+        checkoutContext?.env || process.env;
+
+    const settings =
+        readDeliverySettings(store);
+
+    const approvalPhase =
+
+        env.LALAMOVE_CHECKOUT_PAYMENT_ENABLED === "true" &&
+
+        String(store._id) === env.MP_TEST_STORE_ID;
+
+    const requiresLalamove =
+
+        approvalPhase ||
+
+        settings.provider === "lalamove" ||
+
+        checkoutContext?.expectedProvider === "lalamove";
+
+    if (requiresLalamove) {
+
+        if (
+
+            !checkoutContext ||
+
+            checkoutContext.expectedProvider !== "lalamove" ||
+
+            settings.provider !== "lalamove"
+
+        ) {
+
+            throw deliveryError(
+                "Checkout de homologacao indisponivel."
+            );
+        }
+
+        const {
+
+            assertPaymentQuoteAllowed
+
+        } = require(
+            "../lalamove/lalamoveCheckoutPreview"
+        );
+
+        assertPaymentQuoteAllowed({
+
+            env,
+
+            connection:
+
+                checkoutContext.connection ||
+
+                require("mongoose").connection,
+
+            store,
+
+            storeId: store._id,
+
+            customerId:
+                checkoutContext.customerId
+        });
+
+    } else {
+
+        assertNewDeliveryAllowed(store);
+
+        if (
+
+            checkoutContext?.expectedProvider &&
+
+            checkoutContext.expectedProvider !==
+                settings.provider
+
+        ) {
+
+            throw deliveryError(
+                "Configuracao de entrega alterada."
+            );
+        }
+    }
+
     return status;
 }
 
@@ -60,7 +158,9 @@ async function confirmOnlineCheckoutAllowed(
 
         storeModel = Store,
 
-        clock = () => new Date()
+        clock = () => new Date(),
+
+        checkoutContext = null
 
     } = {}
 
@@ -73,7 +173,9 @@ async function confirmOnlineCheckoutAllowed(
 
         store,
 
-        clock()
+        clock(),
+
+        checkoutContext
     );
 }
 

@@ -1,6 +1,8 @@
 module.exports.searchAddresses = async (req, res, next) => {
   try {
-    const text = String(req.query.text || "").trim();
+    const text = typeof req.query.text === "string"
+      ? req.query.text.trim()
+      : "";
 
     if (text.length < 4 || text.length > 150) {
       return res.status(400).send({
@@ -26,7 +28,12 @@ module.exports.searchAddresses = async (req, res, next) => {
     });
 
     const response = await fetch(
-      `https://api.geoapify.com/v1/geocode/autocomplete?${params}`
+
+      `https://api.geoapify.com/v1/geocode/autocomplete?${params}`,
+
+      {
+        signal: AbortSignal.timeout(8000)
+      }
     );
 
     if (!response.ok) {
@@ -37,7 +44,14 @@ module.exports.searchAddresses = async (req, res, next) => {
 
     const data = await response.json();
 
-    const addresses = (data.results || []).map((item) => ({
+    if (!Array.isArray(data?.results)) {
+
+      return res.status(502).send({
+        message: "Resposta inválida do serviço de endereços"
+      });
+    }
+
+    const addresses = data.results.slice(0, 5).map((item) => ({
       id: item.place_id,
       formatted: item.formatted || "",
       street: item.street || "",
@@ -56,7 +70,10 @@ module.exports.searchAddresses = async (req, res, next) => {
     }));
 
     return res.send(addresses);
-  } catch (error) {
-    next(error);
+  } catch {
+
+    return res.status(502).send({
+      message: "N\u00e3o foi poss\u00edvel pesquisar endere\u00e7os agora"
+    });
   }
 };

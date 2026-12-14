@@ -1,6 +1,16 @@
+const requireManagementOwner = require("../middlewares/requireManagementOwner");
+
 const { isApprovalEnvironment } = require("../config/environment");
 
 const router = require("express").Router();
+
+const {
+
+    getDeliverySettings,
+
+    updateDeliverySettings
+
+} = require("../controllers/deliverySettings");
 
 const mongoose = require("mongoose");
 
@@ -120,15 +130,40 @@ router.get(
 
 router.post(
     "/",
-
     auth,
-
+    requireManagementOwner,
     createStore
 );
 
 // =====================================
 // CONSULTAR CONFIGURAÇÕES DE CAIXA
 // =====================================
+
+router.get(
+
+    "/:storeId/delivery-settings",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    getDeliverySettings
+);
+
+router.patch(
+
+    "/:storeId/delivery-settings",
+
+    auth,
+
+    storeAccess,
+
+    requireStoreOwner,
+
+    updateDeliverySettings
+);
 
 router.get(
     "/:storeId/cash-settings",

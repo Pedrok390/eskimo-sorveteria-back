@@ -27,7 +27,8 @@ const getUberAccessToken = async () => {
     headers: {
       "Content-Type": "application/x-www-form-urlencoded"
     },
-    body
+    body,
+    signal: AbortSignal.timeout(15000)
   });
 
   const data = await response.json();
@@ -35,21 +36,28 @@ const getUberAccessToken = async () => {
   if (!response.ok) {
     console.error("Falha na autenticação Uber:", {
       status: response.status,
-      error: data.error,
-      description: data.error_description
+      error: "UBER_AUTH_FAILED"
     });
 
     throw new Error("Não foi possível autenticar na Uber Direct");
   }
 
-  if (!data.access_token) {
+  if (typeof data.access_token !== "string" || !data.access_token.trim()) {
     throw new Error("A Uber não retornou um token de acesso");
   }
 
   cachedToken = data.access_token;
 
   // Margem de segurança de 60 segundos.
-  const expiresIn = Number(data.expires_in || 3600);
+  const expiresIn = Number(data.expires_in);
+
+  if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
+
+    cachedToken = null;
+    tokenExpiresAt = 0;
+
+    throw new Error("Validade do token Uber invalida");
+  }
   tokenExpiresAt =
     Date.now() + Math.max(0, expiresIn - 60) * 1000;
 
