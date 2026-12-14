@@ -1,1 +1,8 @@
 .env
+# Eskimo - arquivos locais e gerados
+node_modules/
+.env.*
+!.env.example
+dist/
+coverage/
+*.log
